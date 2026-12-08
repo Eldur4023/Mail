@@ -330,6 +330,11 @@ add 901 "$(printf 'From: Ana Gil <ana@z.com>\r\nMessage-ID: <n2@x>\r\nSubject: U
 add 902 "$(printf 'From: Luis <luis@z.com>\r\nMessage-ID: <n3@x>\r\nSubject: Dos\r\nDate: Tue, 06 Oct 2026 13:02:00 +0000\r\n\r\nt\r\n')"
 curl -s -m 60 -XPOST localhost:$WEB/api/sync >/dev/null
 check "$(tail -n 1 "$T/app/data/notified.txt" 2>/dev/null)" '4 mensajes nuevos|Ana Gil, Luis' "aviso con varios correos (2 cuentas × 2): recuento y remitentes sin repetir"
+# ── preferencias de diseño ──
+curl -s -m 5 -XPOST localhost:$WEB/api/pref -d "key=glass_opacity&value=30" >/dev/null
+curl -s -m 5 -XPOST localhost:$WEB/api/pref -d "key=glass_opacity&value=40" >/dev/null
+check "$(curl -s -m 5 localhost:$WEB/api/prefs)" '"value":"40"' "preferencia guardada y sobrescrita"
+check "$(curl -s -o /dev/null -w '%{http_code}' -m 5 -XPOST localhost:$WEB/api/pref -d "key=otra&value=1")" 400 "preferencia desconocida: 400"
 # ── secreto de la API local ──
 check "$(stat -c %a "$T/app/api-token")" 600 "api-token con modo 600"
 check "$(command curl -s -o /dev/null -w '%{http_code}' -m 5 localhost:$WEB/api/accounts)" 401 "sin secreto: 401"

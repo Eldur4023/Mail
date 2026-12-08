@@ -28,6 +28,12 @@ const el = (tag, attrs = {}, text = "") => {
   if (text) e.textContent = text;
   return e;
 };
+// Iniciales para los avatares redondos de la lista y del lector.
+const initials = (s) => (s || "?").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
+const avatarEl = (label, color, cls = "") => {
+  const c = color || "#d97757";
+  return el("span", { class: "avatar" + (cls ? " " + cls : ""), style: `background:${c}2b;color:${c}` }, initials(label));
+};
 const fmtDate = (ts) => {
   if (!ts) return "";
   const d = new Date(ts * 1000), now = new Date();
@@ -39,12 +45,14 @@ const fmtDate = (ts) => {
 function renderNav() {
   const nav = $("#nav");
   nav.replaceChildren();
+  const ROLE_ICON = { inbox: "◱", sent: "➤", drafts: "✎", archive: "▤", junk: "⚠", trash: "♲" };
   const unseen = (acc, role) => state.folders.filter((f) => f.role === role && (!acc || f.account_id === acc)).reduce((n, f) => n + f.unseen, 0);
   // role: carpeta con rol (Entrada, Archivo...); folder: carpeta propia del servidor, por id.
   const link = (label, acc, role, folder = null) => {
     const n = folder ? folder.unseen : unseen(acc, role);
     const here = state.account === acc && (folder ? state.folder === folder.id : !state.folder && state.role === role);
     const a = el("a", { class: here ? "on" : "" });
+    a.append(el("span", { class: "ic" }, folder ? "▸" : ROLE_ICON[role] || "•"));
     a.append(el("span", { class: "name" }, label));
     if (folder) {
       const edit = el("button", { class: "edit", title: "Renombrar o eliminar" }, "✎");
@@ -165,12 +173,14 @@ async function loadList() {
     const pick = el("input", { type: "checkbox", class: "pick", title: "Seleccionar" });
     pick.checked = state.selected.has(m.id);
     pick.onclick = (e) => { e.stopPropagation(); togglePick(m, idx); };
+    const main = el("div", { class: "msg-main" });
     const r1 = el("div", { class: "row" });
     const right = el("span", { class: "right" });
     if (m.thread_count > 1) right.append(el("span", { class: "count", title: `${m.thread_count} mensajes en la conversación` }, String(m.thread_count)));
     right.append(el("span", { class: "date" }, fmtDate(m.date)));
-    r1.append(pick, el("span", { class: "from" }, who), right);
-    li.append(r1, el("div", { class: "subj", title: m.subject || "" }, m.subject || "(sin asunto)"), el("div", { class: "snip" }, (m.has_att ? "📎 " : "") + m.snippet));
+    r1.append(el("span", { class: "from" }, who), right);
+    main.append(r1, el("div", { class: "subj", title: m.subject || "" }, (m.has_att ? "📎 " : "") + (m.subject || "(sin asunto)")));
+    li.append(pick, avatarEl(who.replace(/^Para:\s*/, ""), m.color), main);
     li.oncontextmenu = (e) => showCtx(e, [["Abrir en pestaña", () => openMessage(m.id)], safeItem(m.from_email)]);
     li.onclick = (e) => {
       if (e.shiftKey && state.anchor >= 0) pickRange(idx);
@@ -222,6 +232,13 @@ function openLink(e) {
   post("/api/open-url", { url: a.href }).catch((err) => console.error("open-url", err));
 }
 document.addEventListener("click", openLink);
+// Cristal: los fondos claros del correo (blancos, grises muy claros) se quitan para que, invertido, se vea el panel detrás.
+function clearLightBackgrounds(d) {
+  for (const n of d.querySelectorAll("*")) {
+    const c = d.defaultView.getComputedStyle(n).backgroundColor.match(/[\d.]+/g);
+    if (c && (c[3] ?? 1) > 0 && Math.min(c[0], c[1], c[2]) >= 235) n.style.setProperty("background-color", "transparent", "important");
+  }
+}
 // Tema oscuro: el correo se pinta invertido y las imágenes se devuelven a su color.
 function htmlDoc(html, safe) {
   const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data: https: http:";
@@ -232,7 +249,7 @@ function htmlDoc(html, safe) {
   // Los correos con su propio modo oscuro (Google, GitHub...) ya vienen oscuros: con la inversión de abajo quedarían claros al revés. Se les dice que no hay modo oscuro.
   doc.querySelectorAll("style").forEach((st) => { st.textContent = st.textContent.replace(/prefers-color-scheme\s*:\s*dark/gi, "prefers-color-scheme:light"); });
   if (!safe) doc.querySelectorAll("img").forEach((i) => tinyImg(i) && i.remove());
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="color-scheme" content="light"><style>html{background:#fff;filter:invert(1) hue-rotate(180deg)}img,video,picture,svg,[style*=background-image]{filter:invert(1) hue-rotate(180deg)}</style><base target="_blank"><body style="font:14px system-ui;margin:16px;background:#fff;color:#222">${doc.head.innerHTML}${doc.body.innerHTML}`;
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="color-scheme" content="light"><style>html{background:transparent;filter:invert(1) hue-rotate(180deg)}img,video,picture,svg,[style*=background-image]{filter:invert(1) hue-rotate(180deg)}</style><base target="_blank"><body style="font:14px system-ui;margin:16px;background:transparent;color:#222">${doc.head.innerHTML}${doc.body.innerHTML}`;
 }
 
 // Conversación del mensaje abierto: todos sus mensajes (también los enviados desde otra carpeta).
@@ -382,13 +399,21 @@ async function openMessage(id) {
   if (state.tab !== id) return;
   const r = $("#reader");
   r.replaceChildren();
+  const displayName = m.from_name || (m.from_email ? m.from_email.split("@")[0] : (m.from || "").replace(/<[^>]*>/g, "").replace(/"/g, "").trim()) || "Remitente";
   const head = el("header", { style: `--c:${m.color}` });
-  const acc = el("span", { class: "tag", style: `--c:${m.color}` }, m.account_email);
-  head.append(el("h1", {}, m.subject || "(sin asunto)"),
-    el("div", { class: "meta" }, `De: ${m.from.replace(/"/g, "")}`), el("div", { class: "meta" }, `Para: ${m.to}${m.cc ? "  Cc: " + m.cc : ""}`),
-    el("div", { class: "meta" }, (m.date ? new Date(m.date * 1000).toLocaleString() : "") + "  "));
-  head.lastChild.append(acc);
-  head.oncontextmenu = (e) => showCtx(e, [safeItem(m.from_email)]);
+  const top = el("div", { class: "reader-top" });
+  const back = el("button", { class: "reader-back", title: "Volver a la lista", "aria-label": "Volver" }, "←");
+  back.onclick = () => { if (state.selected.size) clearSelection(); else if (state.tab) closeTab(state.tab); else showInbox(); };
+  top.append(back, el("h1", {}, m.subject || "(sin asunto)"));
+  const sender = el("div", { class: "reader-sender" });
+  const who = el("div", { class: "who" });
+  const nameLine = el("div", { class: "who-name" }, displayName);
+  if (m.account_email) nameLine.append(el("span", { class: "tag", style: `--c:${m.color}` }, m.account_email));
+  who.append(nameLine, el("div", { class: "who-email" }, `${m.from_email || m.from} · para mí`));
+  const when = m.date ? new Date(m.date * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  sender.append(avatarEl(displayName, m.color), who, el("span", { class: "date" }, when));
+  sender.oncontextmenu = (e) => showCtx(e, [safeItem(m.from_email)]);
+  head.append(top, sender);
   const shown = m.attachments.filter((a) => !(a.cid && (m.html_cid || "").includes("cid:" + a.cid)));   // las imágenes del cuerpo no son "adjuntos"
   if (shown.length) {
     const att = el("div", { class: "att" }, "📎 ");
@@ -418,9 +443,9 @@ async function openMessage(id) {
   if (m.role === "drafts") {
     button("Editar borrador", () => editDraft(m), "primary");
   } else {
-    button("Responder", () => composeFrom(m, "reply"));
-    button("Responder a todos", () => composeFrom(m, "all"));
-    button("Reenviar", () => composeFrom(m, "forward"));
+    button("↩ Responder", () => composeFrom(m, "reply"));
+    button("↩↩ Responder a todos", () => composeFrom(m, "all"));
+    button("↪ Reenviar", () => composeFrom(m, "forward"));
   }
   if (m.role !== "archive" && m.role !== "drafts" && m.role !== "trash") button("Archivar", () => moveMessage(m, "archive"));
   if (m.role === "junk") button("No es spam", () => moveMessage(m, "inbox"));
@@ -428,28 +453,45 @@ async function openMessage(id) {
   button("Mover a…", () => openMovePicker(m.account_id, [m.folder_id], (fid) => moveMessage(m, "folder", { folder_id: fid })));
   button(m.role === "trash" ? "Eliminar definitivamente" : "Eliminar", (b) => deleteMessage(m, b), "", "delete");
   if (m.role !== "drafts") button("No leído", () => markUnread(m));
-  head.append(actions);
-  r.append(head);
-  if (thread.length > 1) r.append(threadList(thread, id));
+  const body = el("div", { class: "reader-body" });
+  const card = el("div", { class: "reader-card" });
   if (m.html) {
     const frame = el("iframe", { sandbox: "allow-same-origin allow-scripts allow-top-navigation-by-user-activation" });   // WebKit no ejecuta los listeners de la página padre en un iframe sin allow-scripts; el correo sigue sin ejecutar nada: CSP sin script-src + htmlDoc quita <script> y on*
     frame.onload = () => {
       const d = frame.contentDocument;
       d.addEventListener("click", openLink);
+      clearLightBackgrounds(d);
       d.addEventListener("keydown", (e) => { if (e.key === "F5") { e.preventDefault(); sync(); } });   // con el foco dentro del correo el documento principal no ve las teclas
     };
     frame.srcdoc = htmlDoc(m.html, state.safe.has(domainOf(m.from_email)));
-    r.append(frame);
+    card.append(frame);
   } else {
-    r.append(linkify(el("pre", {}, m.text)));
+    card.append(linkify(el("pre", {}, m.text)));
+  }
+  body.append(card);
+  r.append(head);
+  if (thread.length > 1) r.append(threadList(thread, id));
+  r.append(body, actions);
+  if (m.role !== "drafts") {
+    const quick = el("button", { class: "quick-reply", title: "Responder" });
+    quick.append(el("span", { class: "grow" }, `Responder a ${displayName}…`), el("span", { class: "send" }, "➤"));
+    quick.onclick = () => composeFrom(m, "reply");
+    r.append(quick);
   }
   post(`/api/message/${id}/seen`).then(refreshFolders);
   loadList();
 }
 
 const refreshFolders = async () => { state.folders = await api("/api/folders"); renderNav(); };
+function updateSideAvatar() {
+  const a = state.accounts[0], av = $("#side-avatar");
+  if (!av) return;
+  av.textContent = initials(a ? a.name || a.email : "?");
+  if (a?.color) { av.style.background = `${a.color}2b`; av.style.color = a.color; }
+}
 async function refreshAll() {
   state.accounts = await api("/api/accounts");
+  updateSideAvatar();
   await refreshFolders();
   await loadList();
 }
@@ -978,6 +1020,85 @@ $("#settings-form").onsubmit = async (e) => {
   $("#settings-dialog").close();
   refreshAll();
 };
+
+// ---- configuración general: modo cristal ---------------------------------------
+const glassOn = () => document.documentElement.classList.contains("glass");
+// Diseño: se guarda en la base de datos (/api/pref). localStorage solo copia "glass" para que el
+// script de index.html lo aplique antes del primer pintado.
+const prefs = { glass: glassOn() ? "1" : "0",   // sin fila en la base de datos se conserva lo que había en localStorage
+  glass_blur: "0", glass_opacity: "50", glass_blur_strength: "10" };   // 10: el valor por defecto de KWin
+const setPref = (k, v) => { prefs[k] = v; post("/api/pref", { key: k, value: v }).catch((err) => console.error("pref", err)); };
+// El desenfoque del escritorio lo hace KWin: se pide a la ventana nativa (sin ventana, el endpoint no hace nada).
+const syncBlur = () => post("/api/window/blur", { on: prefs.glass === "1" && prefs.glass_blur === "1" ? "1" : "" }).catch(() => {});
+function applyDesign() {
+  document.documentElement.classList.toggle("glass", prefs.glass === "1");
+  document.documentElement.classList.toggle("blur", prefs.glass_blur === "1");
+  document.documentElement.style.setProperty("--glass-a", String(Number(prefs.glass_opacity) / 100));
+  try { localStorage.setItem("mailGlass", prefs.glass); } catch {}
+  syncBlur();
+}
+$("#app-settings").onclick = () => {
+  $("#glass-toggle").checked = prefs.glass === "1";
+  $("#glass-blur").checked = prefs.glass_blur === "1";
+  $("#glass-opacity").value = prefs.glass_opacity;
+  $("#glass-blur-strength").value = prefs.glass_blur_strength;
+  $("#app-settings-dialog").showModal();
+};
+$("#glass-toggle").onchange = (e) => { setPref("glass", e.target.checked ? "1" : "0"); applyDesign(); };
+$("#glass-blur").onchange = (e) => { setPref("glass_blur", e.target.checked ? "1" : "0"); applyDesign(); };
+// Se aplica al soltar el deslizador: cada cambio reescribe kwinrc y recarga el efecto en KWin.
+$("#glass-blur-strength").onchange = (e) => {
+  setPref("glass_blur_strength", e.target.value);
+  post("/api/window/blur-strength", { value: e.target.value }).catch((err) => console.error("blur-strength", err));
+};
+$("#glass-opacity").onchange = (e) => setPref("glass_opacity", e.target.value);
+$("#glass-opacity").oninput = (e) => { prefs.glass_opacity = e.target.value; applyDesign(); };
+api("/api/prefs").then((rows) => {
+  for (const r of rows) if (r.key in prefs) prefs[r.key] = r.value;
+  applyDesign();
+}).catch(() => {});
+
+// ---- divisor arrastrable entre la lista y el lector ---------------------------
+{
+  const panes = $("#panes"), list = $("#list"), split = $("#splitter");
+  const WIDTH_KEY = "mailListWidth", MIN = 240, READER_MIN = 300, HANDLE = 12;
+  const isDesktop = () => matchMedia("(min-width:821px)").matches;
+  const setListWidth = (w, save = true) => {
+    if (!isDesktop()) return;
+    const max = Math.max(MIN, panes.clientWidth - READER_MIN - HANDLE);
+    const width = Math.round(Math.max(MIN, Math.min(w, max)));
+    panes.style.setProperty("--list-w", width + "px");
+    if (save) { try { localStorage.setItem(WIDTH_KEY, String(width)); } catch {} }
+  };
+  try { const saved = Number(localStorage.getItem(WIDTH_KEY)); if (saved) setListWidth(saved, false); } catch {}
+  split.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !isDesktop()) return;
+    e.preventDefault();
+    const startX = e.clientX, startW = list.getBoundingClientRect().width;
+    $("#app").classList.add("resizing");
+    try { split.setPointerCapture(e.pointerId); } catch {}
+    const move = (ev) => setListWidth(startW + ev.clientX - startX, false);
+    const up = () => {
+      $("#app").classList.remove("resizing");
+      split.removeEventListener("pointermove", move);
+      split.removeEventListener("pointerup", up);
+      split.removeEventListener("pointercancel", up);
+      setListWidth(list.getBoundingClientRect().width);
+    };
+    split.addEventListener("pointermove", move);
+    split.addEventListener("pointerup", up);
+    split.addEventListener("pointercancel", up);
+  });
+  split.addEventListener("dblclick", () => setListWidth(380));
+  split.addEventListener("keydown", (e) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    setListWidth(list.getBoundingClientRect().width + (e.key === "ArrowRight" ? 24 : -24));
+  });
+  window.addEventListener("resize", () => {
+    if (isDesktop() && panes.style.getPropertyValue("--list-w")) setListWidth(list.getBoundingClientRect().width, false);
+  });
+}
 
 // ---- menú nativo ---------------------------------------------------------------------
 // Un clic en el menú de la ventana ejecuta fetch("/menu/<accion>") dentro de esta página

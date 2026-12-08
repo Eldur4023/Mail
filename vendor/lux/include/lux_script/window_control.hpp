@@ -28,6 +28,7 @@ struct WindowControl {
     std::function<void()>                   fullscreen;
     std::function<void()>                   unfullscreen;
     std::function<void(bool on_top)>        set_always_on_top;
+    std::function<void(bool on)>            set_blur;   // compositor blur behind a transparent window (KWin)
     std::function<std::string(const std::string& suggested_name, bool save_mode)> pick_file;
     // Same as pick_file, but a folder chooser (GTK SELECT_FOLDER); "" if canceled.
     std::function<std::string()> pick_folder;

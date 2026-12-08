@@ -4,21 +4,47 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mail</title>
+<script>try { document.documentElement.classList.toggle("glass", localStorage.getItem("mailGlass") === "1"); } catch {}</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div id="app">
   <aside id="folders">
-    <div class="bar"><button id="new-mail" class="primary">✎ Nuevo</button><button id="sync" title="Sincronizar">⟳</button></div>
+    <div class="brand">
+      <span class="brand-mark">✦</span>
+      <span class="brand-name">Lux Mail</span>
+      <button id="sync" class="icon-btn" title="Sincronizar" aria-label="Sincronizar">⟳</button>
+    </div>
+    <button id="new-mail" class="compose-btn">✎ <span>Redactar</span></button>
     <nav id="nav"></nav>
-    <div class="bar"><button id="add-account">+ Cuenta</button></div>
+    <div class="side-foot">
+      <button id="app-settings" class="side-link">⚙ <span>Configuración</span></button>
+      <div class="side-user">
+        <span id="side-avatar" class="avatar side-avatar">?</span>
+        <button id="add-account" class="icon-btn" title="Añadir cuenta">＋</button>
+      </div>
+    </div>
   </aside>
-  <nav id="tabs"></nav>
-  <section id="list">
-    <div class="bar"><button id="menu-btn" title="Carpetas" aria-label="Carpetas">☰</button><input id="search" type="search" placeholder="Buscar en asunto, remitente y texto…"></div>
-    <ul id="messages"></ul>
-  </section>
-  <main id="reader"><p class="empty">Selecciona un mensaje</p></main>
+
+  <div id="panes">
+    <section id="list">
+      <div class="list-head">
+        <div class="list-tabs-row">
+          <button id="menu-btn" class="icon-btn" title="Carpetas" aria-label="Carpetas">☰</button>
+          <nav id="tabs"></nav>
+        </div>
+        <div class="list-search">
+          <span class="search-ic" aria-hidden="true">⌕</span>
+          <input id="search" type="search" placeholder="Buscar en asunto, remitente y texto…">
+        </div>
+      </div>
+      <ul id="messages"></ul>
+    </section>
+
+    <div id="splitter" role="separator" aria-orientation="vertical" tabindex="0" title="Arrastra para cambiar el ancho de la lista"></div>
+
+    <main id="reader"><p class="empty">Selecciona un mensaje</p></main>
+  </div>
 </div>
 
 <dialog id="update-dialog">
@@ -51,6 +77,31 @@
     <ul id="account-test" class="test-result"></ul>
     <menu><button type="button" id="account-try">Probar conexión</button><span class="spacer"></span>
       <button type="button" id="account-cancel">Cancelar</button><button type="submit" class="primary">Guardar</button></menu>
+  </form>
+</dialog>
+<dialog id="app-settings-dialog">
+  <form id="app-settings-form" method="dialog">
+    <h2>Configuración</h2>
+    <section class="settings-section">
+    <h3>Diseño</h3>
+    <label class="switch-row">
+      <span class="switch-text"><strong>Modo cristal</strong><small>La ventana se vuelve translúcida y deja ver lo que hay detrás.</small></span>
+      <input type="checkbox" id="glass-toggle">
+    </label>
+    <label class="switch-row glass-only">
+      <span class="switch-text"><strong>Desenfocar el fondo</strong><small>Lo hace KWin, el gestor de ventanas de KDE.</small></span>
+      <input type="checkbox" id="glass-blur">
+    </label>
+    <label class="switch-row glass-only blur-only">
+      <span class="switch-text"><strong>Intensidad del desenfoque</strong><small>Ojo: KWin la aplica a todo el escritorio (paneles, menús y otras ventanas), no solo a Mail.</small></span>
+      <input type="range" id="glass-blur-strength" min="1" max="15" step="1">
+    </label>
+    <label class="switch-row glass-only">
+      <span class="switch-text"><strong>Opacidad</strong><small>Cuánto tapa el cristal lo que hay detrás.</small></span>
+      <input type="range" id="glass-opacity" min="0" max="95" step="5">
+    </label>
+    </section>
+    <menu><button type="submit" class="primary">Cerrar</button></menu>
   </form>
 </dialog>
 <dialog id="settings-dialog">

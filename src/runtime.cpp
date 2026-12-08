@@ -110,6 +110,10 @@ void install_window_control_hooks() {
         std::lock_guard<std::mutex> lk(g_window_mutex);
         if (g_window) g_window->set_menu(spec);
     };
+    ctl.set_blur = [](bool on) {
+        std::lock_guard<std::mutex> lk(g_window_mutex);
+        if (g_window) g_window->set_blur(on);
+    };
     ctl.set_tray = [](const std::string& icon_path, const std::string& tooltip) {
         std::lock_guard<std::mutex> lk(g_window_mutex);
         if (g_window) g_window->set_tray(icon_path, tooltip);

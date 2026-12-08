@@ -17,6 +17,21 @@ DesktopWindow::DesktopWindow(Options opts) {
         gdk_property_delete(gdk_display_get_default_group(display),
                             gdk_atom_intern_static_string("WM_COMMAND"));
     auto w = webview_create(opts.devtools ? 1 : 0, nullptr);
+    // Transparent window so the page can show the desktop behind it (Mail's glass mode): RGBA visual,
+    // a window that paints no background and a WebView with a clear background. webview.h has already
+    // shown (realized) the window, and the visual can only change while unrealized. Done before
+    // set_size: unrealizing drops a size already requested. An opaque page looks exactly as before.
+    // Without a compositor the RGBA visual is not offered and nothing changes.
+    GtkWidget* win = GTK_WIDGET(webview_get_window(w));
+    if (GdkVisual* rgba = gdk_screen_get_rgba_visual(gtk_widget_get_screen(win))) {
+        gtk_widget_hide(win);
+        gtk_widget_unrealize(win);
+        gtk_widget_set_visual(win, rgba);
+        gtk_widget_set_app_paintable(win, TRUE);
+        const GdkRGBA clear{0, 0, 0, 0};
+        webkit_web_view_set_background_color(WEBKIT_WEB_VIEW(gtk_bin_get_child(GTK_BIN(win))), &clear);
+        gtk_widget_show_all(win);
+    }
     webview_set_title(w, opts.title.c_str());
     webview_set_size(w, opts.width, opts.height,
                       opts.resizable ? WEBVIEW_HINT_NONE : WEBVIEW_HINT_FIXED);
@@ -138,6 +153,19 @@ void DesktopWindow::set_always_on_top(bool on_top) {
             gtk_window_set_keep_above(GTK_WINDOW(webview_get_window(w)),
                                        arg != nullptr);
         }, reinterpret_cast<void*>(static_cast<intptr_t>(on_top)));
+}
+
+void DesktopWindow::set_blur(bool on) {
+    webview_dispatch(static_cast<webview_t>(handle_),
+        [](webview_t w, void* arg) {
+            // KWin blurs what is behind the window while this property exists; empty = the whole window.
+            // Other window managers ignore it, and GDK's Wayland backend makes it a no-op.
+            GdkWindow* gw  = gtk_widget_get_window(GTK_WIDGET(webview_get_window(w)));
+            GdkAtom   atom = gdk_atom_intern_static_string("_KDE_NET_WM_BLUR_BEHIND_REGION");
+            if (!gw) return;
+            if (arg) gdk_property_change(gw, atom, gdk_atom_intern_static_string("CARDINAL"), 32, GDK_PROP_MODE_REPLACE, nullptr, 0);
+            else     gdk_property_delete(gw, atom);
+        }, reinterpret_cast<void*>(static_cast<intptr_t>(on)));
 }
 
 namespace {

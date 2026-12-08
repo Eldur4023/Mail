@@ -80,6 +80,8 @@ fn void db_init():
     """)
     # remitentes de confianza: sus correos cargan todas las imágenes (sin quitar las diminutas)
     await sqlite.exec("create table if not exists safe_domains(domain text primary key)")
+    # preferencias de la interfaz (diseño: modo cristal, desenfoque, opacidad)
+    await sqlite.exec("create table if not exists prefs(key text primary key, value text not null)")
     # búsqueda de texto completo; rowid = messages.id. El trigger la limpia cuando se borra un mensaje
     # (a mano, por uidvalidity, o en cascada al quitar una cuenta).
     await sqlite.exec("create virtual table if not exists search using fts5(subject, sender, body, tokenize = 'unicode61 remove_diacritics 2')")

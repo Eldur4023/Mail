@@ -107,6 +107,22 @@ post endpoint("/api/message/:id/seen", int id):
         await sqlite.exec("update messages set dirty = 0 where id = ?", id)
     return status(204)
 
+# Preferencias de la interfaz: se guardan aquí y no solo en localStorage para que sobrevivan a todo.
+get endpoint("/api/prefs"):
+    require api_ok() else status(401)
+    db_init()
+    return await sqlite.query("select key, value from prefs")
+
+post endpoint("/api/pref"):
+    require api_ok() else status(401)
+    db_init()
+    string key = form("key", "")
+    string value = form("value", "")
+    require key == "glass" or key == "glass_blur" or key == "glass_opacity" or key == "glass_blur_strength" else status(400)
+    require len(value) <= 16 else status(400)
+    await sqlite.exec("insert into prefs(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, value)
+    return status(204)
+
 # Dominios de remitentes seguros para imágenes.
 get endpoint("/api/safe-domains"):
     require api_ok() else status(401)

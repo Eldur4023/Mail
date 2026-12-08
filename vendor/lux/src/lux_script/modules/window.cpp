@@ -72,6 +72,12 @@ Value fn_window_set_always_on_top(NativeCtx&, std::vector<Value>& args, std::str
     return Value::null();
 }
 
+Value fn_window_set_blur(NativeCtx&, std::vector<Value>& args, std::string& error) {
+    if (!args[0].is_bool()) { error = "window.set_blur() expects a bool"; return Value::null(); }
+    if (window_control().set_blur) window_control().set_blur(args[0].as_bool());
+    return Value::null();
+}
+
 // Empty string means "the user canceled", not an error: a canceled dialog
 // is an ordinary, expected outcome for the caller to check with `== ""`,
 // not a 500.
@@ -153,6 +159,7 @@ public:
             {"fullscreen",       0, 0, fn_window_fullscreen},
             {"unfullscreen",     0, 0, fn_window_unfullscreen},
             {"set_always_on_top", 1, 1, fn_window_set_always_on_top},
+            {"set_blur",          1, 1, fn_window_set_blur},
             {"open_file", 0, 0, fn_window_open_file, /*is_async=*/true},
             {"save_file", 1, 1, fn_window_save_file, /*is_async=*/true},
             {"open_folder", 0, 0, fn_window_open_folder, /*is_async=*/true},

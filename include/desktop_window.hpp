@@ -56,6 +56,8 @@ public:
     void fullscreen();
     void unfullscreen();
     void set_always_on_top(bool on_top);
+    // Asks KWin (X11) to blur what is behind the window; a no-op elsewhere.
+    void set_blur(bool on);
 
     // Blocking: shows a native file chooser and waits for it to close.
     // Returns the chosen path, or "" if the user canceled. Must be called

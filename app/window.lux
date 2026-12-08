@@ -35,6 +35,21 @@ post endpoint("/api/setup-window"):
     window.set_tray("./icon.png", "Mail")
     return status(204)
 
+# Desenfoque del escritorio detrás de la ventana (modo cristal): lo hace KWin, la página solo lo pide.
+post endpoint("/api/window/blur"):
+    require api_ok() else status(401)
+    window.set_blur(form("on", "") == "1")
+    return status(204)
+
+# Intensidad (1-15): KWin no la admite por ventana, así que se cambia la global del efecto (kwinrc) y se recarga.
+post endpoint("/api/window/blur-strength"):
+    require api_ok() else status(401)
+    int n = int(form("value", "0"))
+    require n >= 1 and n <= 15 else status(400)
+    await os.run("sh", ["-c", "{ kwriteconfig6 \"$@\" || kwriteconfig5 \"$@\"; } && gdbus call --session -d org.kde.KWin -o /Effects -m org.kde.kwin.Effects.reconfigureEffect blur",
+        "sh", "--file", "kwinrc", "--group", "Effect-blur", "--key", "BlurStrength", str(n)])
+    return status(204)
+
 post endpoint("/menu/quit"):
     require api_ok() else status(401)
     window.close()

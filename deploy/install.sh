@@ -41,6 +41,12 @@ install -Dm 0644 "$HERE/deploy/mail-desktop.desktop" /usr/share/applications/mai
 install -Dm 0644 "$HERE/deploy/mail-service.service" /usr/lib/systemd/user/mail-service.service
 gtk-update-icon-cache -qf /usr/share/icons/hicolor 2>/dev/null || true
 
+# Una copia vieja en ~/.local tapa la instalada: su .desktop gana al de /usr/share (mismo id, así que la barra de
+# tareas lo sigue encontrando) y ~/.local/bin va antes en el PATH.
+USER_HOME=$(getent passwd "$APP_USER" | cut -d: -f6)
+rm -f "$USER_HOME/.local/bin/mail-desktop" "$USER_HOME/.local/share/applications/mail-desktop.desktop"
+runuser -u "$APP_USER" -- update-desktop-database -q "$USER_HOME/.local/share/applications" 2>/dev/null || true
+
 # Para que la ventana busque actualizaciones: de qué repositorio y commit se instaló.
 install -d /opt/mail-desktop
 echo "$HERE" > /opt/mail-desktop/source
