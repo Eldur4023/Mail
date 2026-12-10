@@ -107,7 +107,7 @@ function syncSelectionUI() {
   document.querySelectorAll("#messages li[data-id]").forEach((li) => {
     const picked = state.selected.has(Number(li.dataset.id));
     li.classList.toggle("picked", picked);
-    li.querySelector(".pick").checked = picked;
+    li.querySelector(".avatar").setAttribute("aria-checked", picked);
   });
   if (n > 0) { wasSelecting = true; renderSelectionPanel(); }
   else if (wasSelecting) { wasSelecting = false; closeReader(); }
@@ -170,9 +170,6 @@ async function loadList() {
     const li = el("li", { style: `--c:${m.color}`, "data-id": m.id, class: (m.thread_unseen > 0 ? "unseen " : "") + (on ? "on " : "") + (state.selected.has(m.id) ? "picked" : "") });
     const outgoing = state.role === "sent" || state.role === "drafts";   // ahí interesa el destinatario
     const who = outgoing ? (m.to_text ? "Para: " + m.to_text : "(sin destinatario)") : m.from_name || m.from_email;
-    const pick = el("input", { type: "checkbox", class: "pick", title: "Seleccionar" });
-    pick.checked = state.selected.has(m.id);
-    pick.onclick = (e) => { e.stopPropagation(); togglePick(m, idx); };
     const main = el("div", { class: "msg-main" });
     const r1 = el("div", { class: "row" });
     const right = el("span", { class: "right" });
@@ -180,7 +177,11 @@ async function loadList() {
     right.append(el("span", { class: "date" }, fmtDate(m.date)));
     r1.append(el("span", { class: "from" }, who), right);
     main.append(r1, el("div", { class: "subj", title: m.subject || "" }, (m.has_att ? "📎 " : "") + (m.subject || "(sin asunto)")));
-    li.append(pick, avatarEl(who.replace(/^Para:\s*/, ""), m.color), main);
+    // el avatar es el selector: al marcarlo se vuelve un círculo de acento con ✓
+    const av = avatarEl(who.replace(/^Para:\s*/, ""), m.color);
+    Object.assign(av, { title: "Seleccionar", role: "checkbox", onclick: (e) => { e.stopPropagation(); if (e.shiftKey && state.anchor >= 0) pickRange(idx); else togglePick(m, idx); } });
+    av.setAttribute("aria-checked", state.selected.has(m.id));
+    li.append(av, main);
     li.oncontextmenu = (e) => showCtx(e, [["Abrir en pestaña", () => openMessage(m.id)], safeItem(m.from_email)]);
     li.onclick = (e) => {
       if (e.shiftKey && state.anchor >= 0) pickRange(idx);
@@ -1146,7 +1147,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "F5") { e.preventDefault(); sync(); return; }
   if (e.key === "Escape" && !ctx.hidden) { hideCtx(); return; }
   if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
-    if (state.selected.size) clearSelection(); else if (state.tab) closeTab(state.tab);
+    if ($("#app").classList.contains("drawer")) drawer(false);
+    else if (state.selected.size) clearSelection(); else if (state.tab) closeTab(state.tab);
     return;
   }
   if (e.key === "Enter" && e.target !== document.body) return;   // no robar Intro a un botón enfocado
@@ -1196,9 +1198,12 @@ $("#update-go").onclick = async () => {
   }, 1500);
 };
 
-// ---- móvil: cajón de carpetas y "atrás" (el Activity de Android llama a luxBack) ---------------
+// ---- cajón de carpetas y cuentas; en móvil también "atrás" (el Activity de Android llama a luxBack) ---------------
 const drawer = (on) => $("#app").classList.toggle("drawer", on);
-$("#menu-btn").onclick = () => drawer(true);
+$("#menu-btn").onclick = $("#drawer-tab").onclick = () => drawer(true);
+// Escritorio: la pestaña del borde solo aparece con el ratón en el quinto izquierdo de la ventana.
+document.addEventListener("mousemove", (e) => $("#app").classList.toggle("near-left", e.clientX < innerWidth / 5));
+document.documentElement.addEventListener("mouseleave", () => $("#app").classList.remove("near-left"));
 $("#app").addEventListener("click", (e) => { if (e.target === $("#app") || e.target.closest("#nav a, #new-mail, #sync, #add-account")) drawer(false); });
 // Deslizar a la derecha abre el cajón; a la izquierda lo cierra. Se ignora sobre campos, pestañas (que se desplazan)
 // y diálogos, y se exige un gesto claramente horizontal (el desplazamiento vertical de la lista no lo dispara).
