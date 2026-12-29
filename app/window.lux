@@ -8,28 +8,30 @@
 
 post endpoint("/api/setup-window"):
     require api_ok() else status(401)
+    db_init()
+    string lang = await ui_lang()
     window.set_menu([
-        { "label": "Archivo", "items": [
-            { "label": "Nuevo mensaje", "action": "/menu/new", "accel": "<Control>n" },
-            { "label": "Sincronizar", "action": "/menu/sync", "accel": "F5" },
+        { "label": pick(lang, "File", "Archivo", "File", "Fichier", "Datei"), "items": [
+            { "label": pick(lang, "New message", "Nuevo mensaje", "Nuovo messaggio", "Nouveau message", "Neue Nachricht"), "action": "/menu/new", "accel": "<Control>n" },
+            { "label": pick(lang, "Sync", "Sincronizar", "Sincronizza", "Synchroniser", "Synchronisieren"), "action": "/menu/sync", "accel": "F5" },
             "-",
-            { "label": "Salir", "action": "/menu/quit", "accel": "<Control>q" }
+            { "label": pick(lang, "Quit", "Salir", "Esci", "Quitter", "Beenden"), "action": "/menu/quit", "accel": "<Control>q" }
         ]},
-        { "label": "Mensaje", "items": [
-            { "label": "Responder", "action": "/menu/reply", "accel": "<Control>r" },
-            { "label": "Responder a todos", "action": "/menu/reply-all", "accel": "<Control><Shift>r" },
-            { "label": "Reenviar", "action": "/menu/forward", "accel": "<Control>l" },
+        { "label": pick(lang, "Message", "Mensaje", "Messaggio", "Message", "Nachricht"), "items": [
+            { "label": pick(lang, "Reply", "Responder", "Rispondi", "Répondre", "Antworten"), "action": "/menu/reply", "accel": "<Control>r" },
+            { "label": pick(lang, "Reply all", "Responder a todos", "Rispondi a tutti", "Répondre à tous", "Allen antworten"), "action": "/menu/reply-all", "accel": "<Control><Shift>r" },
+            { "label": pick(lang, "Forward", "Reenviar", "Inoltra", "Transférer", "Weiterleiten"), "action": "/menu/forward", "accel": "<Control>l" },
             "-",
-            { "label": "Archivar", "action": "/menu/archive", "accel": "<Control>e" },
-            { "label": "Eliminar", "action": "/menu/delete", "accel": "<Control>d" },
-            { "label": "Marcar como no leído", "action": "/menu/unseen", "accel": "<Control>u" },
+            { "label": pick(lang, "Archive", "Archivar", "Archivia", "Archiver", "Archivieren"), "action": "/menu/archive", "accel": "<Control>e" },
+            { "label": pick(lang, "Delete", "Eliminar", "Elimina", "Supprimer", "Löschen"), "action": "/menu/delete", "accel": "<Control>d" },
+            { "label": pick(lang, "Mark as unread", "Marcar como no leído", "Segna come non letto", "Marquer comme non lu", "Als ungelesen markieren"), "action": "/menu/unseen", "accel": "<Control>u" },
             { "label": "Spam", "action": "/menu/spam", "accel": "<Control>j" },
-            { "label": "Mover a…", "action": "/menu/move", "accel": "<Control>m" }
+            { "label": pick(lang, "Move to…", "Mover a…", "Sposta in…", "Déplacer vers…", "Verschieben nach…"), "action": "/menu/move", "accel": "<Control>m" }
         ]},
-        { "label": "Ir a", "items": [
-            { "label": "Entrada", "action": "/menu/go-inbox", "accel": "<Control>1" },
-            { "label": "Enviados", "action": "/menu/go-sent", "accel": "<Control>2" },
-            { "label": "Buscar", "action": "/menu/search", "accel": "<Control>f" }
+        { "label": pick(lang, "Go to", "Ir a", "Vai a", "Aller à", "Gehe zu"), "items": [
+            { "label": pick(lang, "Inbox", "Entrada", "Posta in arrivo", "Boîte de réception", "Posteingang"), "action": "/menu/go-inbox", "accel": "<Control>1" },
+            { "label": pick(lang, "Sent", "Enviados", "Inviati", "Envoyés", "Gesendet"), "action": "/menu/go-sent", "accel": "<Control>2" },
+            { "label": pick(lang, "Search", "Buscar", "Cerca", "Rechercher", "Suchen"), "action": "/menu/search", "accel": "<Control>f" }
         ]}
     ])
     window.set_tray("./icon.png", "Mail")

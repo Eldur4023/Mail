@@ -61,6 +61,8 @@ post endpoint("/api/accounts/test"):
     string user = form("user", "") == "" ? email : form("user", "")
     string password = form("password", "")
     require user != "" and password != "" else status(400)
+    db_init()
+    string lang = await ui_lang()
     bool imap_ok = false
     string imap_msg = ""
     try:
@@ -73,7 +75,7 @@ post endpoint("/api/accounts/test"):
         else:
             List<Json> folders = r
             imap_ok = true
-            imap_msg = str(len(folders)) + " carpetas"
+            imap_msg = str(len(folders)) + pick(lang, " folders", " carpetas", " cartelle", " dossiers", " Ordner")
     catch e:
         imap_msg = e.message
     bool smtp_ok = false
@@ -86,7 +88,7 @@ post endpoint("/api/accounts/test"):
             smtp_msg = err
         else:
             smtp_ok = true
-            smtp_msg = "conexión correcta"
+            smtp_msg = pick(lang, "connection OK", "conexión correcta", "connessione riuscita", "connexion réussie", "Verbindung erfolgreich")
     catch e:
         smtp_msg = e.message
     return { "imap": { "ok": imap_ok, "message": imap_msg }, "smtp": { "ok": smtp_ok, "message": smtp_msg } }

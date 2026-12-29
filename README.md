@@ -77,7 +77,17 @@ editor (`/outbox/<id aleatorio>`) no lo exigen. Se prueba en `tests/run_mail.sh`
 
 ## Teclado
 
-`j`/`k` o `↓`/`↑` moverse por la lista · `Intro` abrir en pestaña · `w` o `Esc` cerrar pestaña · `[` `]` cambiar de pestaña · `x` marcar · `/` buscar · `c` redactar · `r` responder · `a` responder a todos · `f` reenviar · `e` archivar · `!` spam · `m` mover · `u` no leído · `Supr` eliminar · `?` ayuda · `Esc` cancelar. En la redacción: `Ctrl+S` guarda, `Ctrl+Intro` envía, `Ctrl+1…9` cambia de cuenta.
+`j`/`k` o `↓`/`↑` mensaje siguiente/anterior (con un correo abierto, lo abre) · `Intro` abrir · `o` abrir en pestaña · `w` o `Esc` cerrar · `[` `]` cambiar de pestaña · `x` marcar · `/` buscar · `c` redactar · `r` responder · `a` responder a todos · `f` reenviar · `e` archivar · `!` spam · `m` mover · `u` no leído · `Supr` eliminar · `z` deshacer · `?` ayuda. Actúan sobre el correo abierto o, si no hay ninguno, sobre la fila resaltada. En la redacción: `Ctrl+S` guarda, `Ctrl+Intro` envía, `Ctrl+1…9` cambia de cuenta, `Esc` guarda el borrador y cierra.
+
+Archivar, mover y eliminar se pueden deshacer durante 8 segundos: hasta entonces no se envía nada al servidor, así que si la ventana se cierra antes el mensaje sigue donde estaba.
+
+## Idiomas y pruebas
+
+Inglés por defecto; español, italiano, francés y alemán en Configuración. Los textos están en `app/public/i18n.js` (interfaz) y `app/i18n.lux` (menú y avisos).
+
+    tests/run_mail.sh                # servidor, contra IMAP/SMTP falsos
+    tests/ui_test.py                 # interfaz, en WebKitGTK sin mostrar ventana
+    node tests/i18n_check.mjs        # que no falte ninguna traducción
 
 ## Estado
 

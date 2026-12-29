@@ -143,7 +143,9 @@ post endpoint("/api/send"):
         if drafts != null:
             await remove_draft(conn, str(drafts), form("draft", ""))
     catch e:
-        warning = "El mensaje se envió, pero no se pudo guardar en Enviados o retirar el borrador: " + e.message
+        warning = pick(await ui_lang(), "The message was sent, but it could not be saved to Sent or its draft removed: ", "El mensaje se envió, pero no se pudo guardar en Enviados o retirar el borrador: ",
+            "Il messaggio è stato inviato, ma non è stato possibile salvarlo in Inviati o rimuovere la bozza: ", "Le message a été envoyé, mais n'a pas pu être enregistré dans Envoyés ou son brouillon supprimé : ",
+            "Die Nachricht wurde gesendet, konnte aber nicht in Gesendet gespeichert oder ihr Entwurf nicht entfernt werden: ") + e.message
     return { "ok": true, "warning": warning }
 
 # Sube un adjunto (uno por petición) y devuelve su id para /api/send.

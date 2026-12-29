@@ -1,170 +1,205 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Mail</title>
-<script>try { document.documentElement.classList.toggle("glass", localStorage.getItem("mailGlass") === "1"); } catch {}</script>
+<script>try {   // copia local de las preferencias: se aplican antes del primer pintado
+  const d = document.documentElement, p = JSON.parse(localStorage.getItem("mailPrefs") || "{}");
+  d.classList.toggle("glass", p.glass === "1"); d.dataset.theme = p.theme || "dark"; d.classList.toggle("rail", p.sidebar === "rail" || p.sidebar !== "full" && innerWidth < 1100);
+  if (p.text_size) d.style.fontSize = p.text_size + "px";
+} catch {}</script>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div id="app">
-  <button id="drawer-tab" title="Carpetas y cuentas" aria-label="Carpetas y cuentas">›</button>
-  <aside id="folders">
+  <aside id="folders" aria-label="Folders and accounts">
     <div class="brand">
-      <span class="brand-mark">✦</span>
+      <span class="brand-mark" aria-hidden="true">✦</span>
       <span class="brand-name">Lux Mail</span>
-      <button id="sync" class="icon-btn" title="Sincronizar" aria-label="Sincronizar">⟳</button>
+      <button id="rail-btn" class="icon-btn" data-icon="panel" title="Collapse sidebar" aria-label="Collapse sidebar"></button>
     </div>
-    <button id="new-mail" class="compose-btn">✎ <span>Redactar</span></button>
-    <nav id="nav"></nav>
+    <button id="new-mail" class="compose-btn" data-icon="pen" title="Compose (c)" aria-label="Compose"><span class="label">Compose</span></button>
+    <nav id="nav" aria-label="Folders"></nav>
     <div class="side-foot">
-      <button id="app-settings" class="side-link">⚙ <span>Configuración</span></button>
-      <div class="side-user">
-        <span id="side-avatar" class="avatar side-avatar">?</span>
-        <button id="add-account" class="icon-btn" title="Añadir cuenta">＋</button>
-      </div>
+      <button id="add-account" class="side-link" data-icon="plus" title="Add account" aria-label="Add account"><span class="label">Add account</span></button>
+      <button id="app-settings" class="side-link" data-icon="gear" title="Settings" aria-label="Settings"><span class="label">Settings</span></button>
     </div>
   </aside>
 
   <div id="panes">
-    <section id="list">
+    <section id="list" aria-labelledby="list-title">
       <div class="list-head">
-        <div class="list-tabs-row">
-          <button id="menu-btn" class="icon-btn" title="Carpetas" aria-label="Carpetas">☰</button>
-          <nav id="tabs"></nav>
+        <div class="list-title-row">
+          <button id="menu-btn" class="icon-btn" data-icon="menu" title="Folders" aria-label="Folders" aria-expanded="false" aria-controls="folders"></button>
+          <div class="list-titles"><h1 id="list-title"></h1><p id="list-sub"></p></div>
+          <button id="sync" class="icon-btn" data-icon="sync" title="Sync (F5)" aria-label="Sync"></button>
+          <button id="new-mail-narrow" class="icon-btn accent" data-icon="pen" title="Compose (c)" aria-label="Compose"></button>
         </div>
         <div class="list-search">
-          <span class="search-ic" aria-hidden="true">⌕</span>
-          <input id="search" type="search" placeholder="Buscar en asunto, remitente y texto…">
+          <span class="search-ic" data-icon="search"></span>
+          <input id="search" type="search" placeholder="Search subject, sender and text…" aria-label="Search mail">
         </div>
+        <div id="search-scope" role="group" aria-label="Search in" hidden>
+          <button type="button" data-scope="all">All folders</button><button type="button" data-scope="folder">This folder</button>
+        </div>
+        <div id="sync-error" role="alert" hidden><span></span><button type="button">Retry</button></div>
       </div>
-      <ul id="messages"></ul>
+      <ul id="messages" aria-labelledby="list-title"></ul>
     </section>
 
-    <div id="splitter" role="separator" aria-orientation="vertical" tabindex="0" title="Arrastra para cambiar el ancho de la lista"></div>
+    <div id="splitter" role="separator" aria-orientation="vertical" aria-label="Message list width" tabindex="0" title="Drag to resize the list"></div>
 
-    <main id="reader"><p class="empty">Selecciona un mensaje</p></main>
+    <div id="reader-pane">
+      <nav id="tabs" aria-label="Open messages" hidden></nav>
+      <main id="reader" tabindex="-1"></main>
+    </div>
   </div>
 </div>
 
-<dialog id="update-dialog">
-  <h2>Hay una versión nueva de Mail</h2>
-  <p class="muted">Cambios desde la versión instalada:</p>
+<dialog id="update-dialog" aria-labelledby="update-title">
+  <h2 id="update-title">A new version of Mail is available</h2>
+  <p class="muted">Changes since the installed version:</p>
   <ul id="update-commits"></ul>
-  <p id="update-hint" class="muted">Se descarga, se compila y se instala. Tu sistema pedirá la contraseña una vez, para instalar.</p>
+  <p id="update-hint" class="muted">It will be downloaded, built and installed. Your system will ask for your password once, to install.</p>
   <pre id="update-log" hidden></pre>
-  <menu><button id="update-later" type="button">Más tarde</button><button id="update-go" type="button" class="primary">Actualizar</button></menu>
+  <menu><button id="update-later" type="button">Later</button><button id="update-go" type="button" class="primary">Update</button></menu>
 </dialog>
-<dialog id="account-dialog">
+<dialog id="account-dialog" aria-labelledby="account-title">
   <form id="account-form" method="dialog">
-    <h2>Añadir cuenta</h2>
-    <label>Nombre <input name="name"></label>
-    <label>Correo <input name="email" type="email" required></label>
-    <label>Usuario <input name="user" placeholder="si no es el correo"></label>
-    <label>Contraseña <input name="password" type="password" required></label>
-    <label>Color <input name="color" type="color" value="#d97757"></label>
+    <h2 id="account-title">Add account</h2>
+    <label><span>Name</span> <input name="name" autocomplete="name"></label>
+    <label><span>Email</span> <input name="email" type="email" required autocomplete="email"></label>
+    <label><span>User</span> <input name="user" placeholder="if it is not the email address"></label>
+    <label><span>Password</span> <input name="password" type="password" required></label>
+    <label><span>Color</span> <input name="color" type="color" value="#d97757"></label>
     <fieldset><legend>IMAP</legend>
-      <input name="imap_host" placeholder="imap.ejemplo.com" required>
-      <input name="imap_port" type="number" value="993">
-      <select name="imap_tls"><option value="tls">TLS</option><option value="starttls">STARTTLS</option></select>
+      <input name="imap_host" placeholder="imap.example.com" aria-label="IMAP server" required>
+      <input name="imap_port" type="number" value="993" aria-label="IMAP port">
+      <select name="imap_tls" aria-label="IMAP security"><option value="tls">TLS</option><option value="starttls">STARTTLS</option></select>
     </fieldset>
     <fieldset><legend>SMTP</legend>
-      <input name="smtp_host" placeholder="smtp.ejemplo.com" required>
-      <input name="smtp_port" type="number" value="587">
-      <select name="smtp_tls"><option value="starttls">STARTTLS</option><option value="tls">TLS</option></select>
+      <input name="smtp_host" placeholder="smtp.example.com" aria-label="SMTP server" required>
+      <input name="smtp_port" type="number" value="587" aria-label="SMTP port">
+      <select name="smtp_tls" aria-label="SMTP security"><option value="starttls">STARTTLS</option><option value="tls">TLS</option></select>
     </fieldset>
-    <p id="account-error" class="error"></p>
-    <ul id="account-test" class="test-result"></ul>
-    <menu><button type="button" id="account-try">Probar conexión</button><span class="spacer"></span>
-      <button type="button" id="account-cancel">Cancelar</button><button type="submit" class="primary">Guardar</button></menu>
+    <p id="account-error" class="error" role="alert"></p>
+    <ul id="account-test" class="test-result" aria-live="polite"></ul>
+    <menu><button type="button" id="account-try">Test connection</button><span class="spacer"></span>
+      <button type="button" id="account-cancel">Cancel</button><button type="submit" class="primary">Save</button></menu>
   </form>
 </dialog>
-<dialog id="app-settings-dialog">
+<dialog id="app-settings-dialog" aria-labelledby="app-settings-title">
   <form id="app-settings-form" method="dialog">
-    <h2>Configuración</h2>
+    <h2 id="app-settings-title">Settings</h2>
     <section class="settings-section">
-    <h3>Diseño</h3>
+    <h3>General</h3>
+    <label class="switch-row"><span class="switch-text"><strong>Language</strong></span>
+      <select id="pref-lang"><option value="en">English</option><option value="es">Español</option><option value="it">Italiano</option><option value="fr">Français</option><option value="de">Deutsch</option></select>
+    </label>
+    <label class="switch-row"><span class="switch-text"><strong>Theme</strong></span>
+      <select id="pref-theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Same as system</option></select>
+    </label>
+    <label class="switch-row"><span class="switch-text"><strong>Text size</strong></span>
+      <select id="pref-text"><option value="13">Small</option><option value="14">Normal</option><option value="16">Large</option><option value="18">Very large</option></select>
+    </label>
+    <label class="switch-row"><span class="switch-text"><strong>Load remote images</strong><small>They can tell the sender that you opened the message.</small></span>
+      <input type="checkbox" class="switch" id="pref-images">
+    </label>
+    </section>
+    <section class="settings-section">
+    <h3>Design</h3>
     <label class="switch-row">
-      <span class="switch-text"><strong>Modo cristal</strong><small>La ventana se vuelve translúcida y deja ver lo que hay detrás.</small></span>
-      <input type="checkbox" id="glass-toggle">
+      <span class="switch-text"><strong>Glass mode</strong><small>The window becomes translucent and shows what is behind it.</small></span>
+      <input type="checkbox" class="switch" id="glass-toggle">
     </label>
     <label class="switch-row glass-only">
-      <span class="switch-text"><strong>Desenfocar el fondo</strong><small>Lo hace KWin, el gestor de ventanas de KDE.</small></span>
-      <input type="checkbox" id="glass-blur">
+      <span class="switch-text"><strong>Blur the background</strong><small>Done by KWin, the KDE window manager.</small></span>
+      <input type="checkbox" class="switch" id="glass-blur">
     </label>
     <label class="switch-row glass-only blur-only">
-      <span class="switch-text"><strong>Intensidad del desenfoque</strong><small>Ojo: KWin la aplica a todo el escritorio (paneles, menús y otras ventanas), no solo a Mail.</small></span>
+      <span class="switch-text"><strong>Blur strength</strong><small>KWin applies it to the whole desktop (panels, menus and other windows), not only to Mail.</small></span>
       <input type="range" id="glass-blur-strength" min="1" max="15" step="1">
     </label>
     <label class="switch-row glass-only">
-      <span class="switch-text"><strong>Opacidad</strong><small>Cuánto tapa el cristal lo que hay detrás.</small></span>
-      <input type="range" id="glass-opacity" min="0" max="95" step="5">
+      <span class="switch-text"><strong>Opacity</strong><small>How much the glass covers what is behind it. The minimum keeps text readable.</small></span>
+      <input type="range" id="glass-opacity" min="75" max="95" step="5">
     </label>
     </section>
-    <menu><button type="submit" class="primary">Cerrar</button></menu>
+    <menu><button type="submit" class="primary">Close</button></menu>
   </form>
 </dialog>
-<dialog id="settings-dialog">
+<dialog id="settings-dialog" aria-labelledby="settings-title">
   <form id="settings-form" method="dialog">
-    <h2 id="settings-title">Ajustes de cuenta</h2>
-    <label>Nombre <input name="name" required></label>
-    <label>Color <input name="color" type="color"></label>
-    <label class="top">Firma <textarea name="signature" rows="4" placeholder="Se añade al final de lo que envíes (no a los borradores)"></textarea></label>
-    <label>Contraseña <input name="password" type="password" placeholder="vacía = no cambiarla" autocomplete="new-password"></label>
-    <p id="settings-error" class="error"></p>
-    <menu><button type="button" id="settings-delete" class="danger">Quitar cuenta</button>
-      <button type="button" id="settings-cancel">Cancelar</button><button type="submit" class="primary">Guardar</button></menu>
+    <h2 id="settings-title" data-dynamic></h2>
+    <label><span>Name</span> <input name="name" required></label>
+    <label><span>Color</span> <input name="color" type="color"></label>
+    <label class="top"><span>Signature</span> <textarea name="signature" rows="4" placeholder="Added at the end of what you send (not to drafts)"></textarea></label>
+    <label><span>Password</span> <input name="password" type="password" placeholder="empty = keep the current one" autocomplete="new-password"></label>
+    <p id="settings-error" class="error" role="alert"></p>
+    <menu><button type="button" id="settings-delete" class="danger" data-dynamic></button>
+      <button type="button" id="settings-cancel">Cancel</button><button type="submit" class="primary">Save</button></menu>
   </form>
 </dialog>
 
-<dialog id="folder-dialog">
+<dialog id="folder-dialog" aria-labelledby="folder-title">
   <form id="folder-form" method="dialog">
-    <h2 id="folder-title">Nueva carpeta</h2>
-    <label>Nombre <input name="name" required maxlength="100" autocomplete="off"></label>
-    <p id="folder-error" class="error"></p>
-    <menu><button type="button" id="folder-delete" class="danger" hidden>Eliminar carpeta</button>
-      <button type="button" id="folder-cancel">Cancelar</button><button type="submit" class="primary">Guardar</button></menu>
+    <h2 id="folder-title" data-dynamic></h2>
+    <label><span>Name</span> <input name="name" required maxlength="100" autocomplete="off"></label>
+    <p id="folder-error" class="error" role="alert"></p>
+    <menu><button type="button" id="folder-delete" class="danger" data-dynamic hidden></button>
+      <button type="button" id="folder-cancel">Cancel</button><button type="submit" class="primary">Save</button></menu>
   </form>
 </dialog>
 
-<dialog id="move-dialog">
-  <h2>Mover a…</h2>
+<dialog id="move-dialog" aria-labelledby="move-title">
+  <h2 id="move-title">Move to…</h2>
   <ul id="move-list"></ul>
-  <menu><button type="button" id="move-cancel">Cancelar</button></menu>
+  <menu><button type="button" id="move-cancel">Cancel</button></menu>
 </dialog>
 
-<dialog id="compose-dialog">
+<dialog id="help-dialog" aria-labelledby="help-title">
+  <h2 id="help-title">Keyboard shortcuts</h2>
+  <dl id="help-list"></dl>
+  <menu><button type="button" id="help-close" class="primary">Close</button></menu>
+</dialog>
+
+<!-- no modal: se puede consultar otro correo mientras se escribe -->
+<dialog id="compose-dialog" aria-labelledby="compose-title">
   <form id="compose-form" method="dialog">
-    <label class="from">De
+    <div class="compose-head"><h2 id="compose-title">New message</h2>
+      <button type="button" id="compose-min" class="icon-btn" data-icon="minus" title="Minimize" aria-label="Minimize" aria-expanded="true"></button>
+      <button type="button" id="compose-close" class="icon-btn" data-icon="x" title="Save draft and close (Esc)" aria-label="Save draft and close"></button></div>
+    <label class="from"><span>From</span>
       <select name="account" id="compose-from"></select>
     </label>
     <p id="compose-note" class="note"></p>
-    <label>Para <input name="to" autocomplete="off" placeholder="uno@ejemplo.com, otro@ejemplo.com"></label>
-    <label>Cc <input name="cc" autocomplete="off"></label>
-    <label>Cco <input name="bcc" autocomplete="off"></label>
-    <label>Asunto <input name="subject"></label>
-    <div id="rich-toolbar" hidden>
-      <button type="button" data-cmd="bold" title="Negrita (Ctrl+B)"><b>N</b></button>
-      <button type="button" data-cmd="italic" title="Cursiva (Ctrl+I)"><i>C</i></button>
-      <button type="button" data-cmd="underline" title="Subrayado"><u>S</u></button>
-      <button type="button" data-cmd="insertUnorderedList" title="Lista con viñetas">• Lista</button>
-      <button type="button" data-cmd="insertOrderedList" title="Lista numerada">1. Lista</button>
-      <button type="button" id="rich-link" title="Insertar enlace">🔗 Enlace</button>
-      <button type="button" id="rich-image" title="Insertar imagen">🖼 Imagen</button><input type="file" id="rich-image-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
-      <button type="button" data-cmd="removeFormat" title="Quitar formato">Tx</button>
+    <label><span>To</span> <input name="to" autocomplete="off" placeholder="one@example.com, other@example.com"></label>
+    <label><span>Cc</span> <input name="cc" autocomplete="off"></label>
+    <label><span>Bcc</span> <input name="bcc" autocomplete="off"></label>
+    <label><span>Subject</span> <input name="subject"></label>
+    <div id="rich-toolbar" role="group" aria-label="Formatting" hidden>
+      <button type="button" data-cmd="bold" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
+      <button type="button" data-cmd="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button>
+      <button type="button" data-cmd="underline" title="Underline" aria-label="Underline"><u>U</u></button>
+      <button type="button" data-cmd="insertUnorderedList" title="Bulleted list">• List</button>
+      <button type="button" data-cmd="insertOrderedList" title="Numbered list">1. List</button>
+      <button type="button" id="rich-link" title="Insert link">Link</button>
+      <button type="button" id="rich-image" title="Insert image">Image</button><input type="file" id="rich-image-file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+      <button type="button" data-cmd="removeFormat" title="Clear formatting" aria-label="Clear formatting">Tx</button>
     </div>
-    <div id="link-row" hidden><input id="link-url" placeholder="https://…" autocomplete="off"><button type="button" id="link-ok">Aceptar</button></div>
-    <textarea name="body" rows="9"></textarea>
-    <div id="compose-rich" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Mensaje" hidden></div>
+    <div id="link-row" hidden><input id="link-url" placeholder="https://…" aria-label="Link address" autocomplete="off"><button type="button" id="link-ok">OK</button></div>
+    <textarea name="body" rows="9" aria-label="Message"></textarea>
+    <div id="compose-rich" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" hidden></div>
     <div class="files"><input type="file" id="compose-files" multiple hidden>
-      <button type="button" id="compose-attach">📎 Adjuntar</button><button type="button" id="compose-mode" title="Alternar entre texto plano y texto enriquecido">Aa Enriquecido</button><span id="compose-filelist"></span></div>
-    <p id="compose-error" class="error"></p>
-    <menu><span class="hint" id="compose-hint">Ctrl+1…9 cuenta · Ctrl+S guarda · Ctrl+Intro envía</span>
-      <button type="button" id="compose-cancel">Descartar</button><button type="button" id="compose-save">Guardar</button><button type="submit" class="primary" id="compose-send">Enviar</button></menu>
+      <button type="button" id="compose-attach" data-icon="clip"><span>Attach</span></button><button type="button" id="compose-mode" title="Switch between plain and rich text" data-dynamic></button><span id="compose-filelist"></span></div>
+    <p id="compose-error" class="error" role="alert"></p>
+    <menu><span class="hint" id="compose-hint" role="status" data-dynamic></span>
+      <button type="button" id="compose-cancel">Discard</button><button type="button" id="compose-save">Save draft</button><button type="submit" class="primary" id="compose-send">Send</button></menu>
   </form>
 </dialog>
-<div id="toast" role="status" hidden></div>
+<div id="toast"><span id="toast-text" role="status"></span><button type="button" id="toast-action" hidden></button></div>
+<script src="/static/i18n.js"></script>
 <script src="/static/main.js"></script>
 </body>
 </html>

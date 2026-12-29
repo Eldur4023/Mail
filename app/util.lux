@@ -21,7 +21,17 @@ fn string native_error(Json r):
 
 fn Json must(Json r):
     if str(r).starts_with("{\"error\":"):
-        log.warn("llamada nativa fallida: " + str(r))
-        int zero = 0
-        int boom = 1 / zero
+        fail(str(r["error"]))
     return r
+
+# Lanza una excepción con `msg`; quien la atrapa lo recupera con fail_reason (LuxScript no tiene `throw`).
+fn void fail(string msg):
+    log.warn("llamada nativa fallida: " + msg)
+    state.set("fail_reason", msg)
+    int zero = 0
+    int boom = 1 / zero
+
+fn string fail_reason(string fallback):
+    string msg = str(state.get("fail_reason", ""))
+    state.set("fail_reason", "")
+    return msg == "" ? fallback : msg

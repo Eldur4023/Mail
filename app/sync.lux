@@ -202,7 +202,9 @@ fn Json sync_account(int account_id):
     if len(accs) == 0:
         return { "total": 0, "notify": 0 }
     string secret = await secret_get(account_id)
-    require secret != "" else status(500)
+    if secret == "":
+        string lang = await ui_lang()
+        fail(pick(lang, "password not found in the keyring", "no hay contraseña en el llavero", "password non trovata nel portachiavi", "mot de passe introuvable dans le trousseau", "Passwort nicht im Schlüsselbund gefunden"))
     Json conn = conn_of(accs[0], secret)
     await push_dirty(conn, account_id)
     List<Json> remote = must(await imap.list_folders(conn))
@@ -249,7 +251,9 @@ fn int sync_account_light(int account_id):
     if len(accs) == 0:
         return 0
     string secret = await secret_get(account_id)
-    require secret != "" else status(500)
+    if secret == "":
+        string lang = await ui_lang()
+        fail(pick(lang, "password not found in the keyring", "no hay contraseña en el llavero", "password non trovata nel portachiavi", "mot de passe introuvable dans le trousseau", "Passwort nicht im Schlüsselbund gefunden"))
     Json conn = conn_of(accs[0], secret)
     await push_dirty(conn, account_id)
     int total = 0
@@ -276,17 +280,22 @@ fn Json sync_all(bool light):
     state.set("syncing", str(time.now_seconds()))
     state.set("newmail", "")
     int total = 0
-    List<Json> accs = await sqlite.query("select id from accounts order by id")
+    List<Json> errors = []   # una cuenta que falla no detiene a las demás ni deja "syncing" puesto
+    List<Json> accs = await sqlite.query("select id, name from accounts order by id")
     for int i in range(0, len(accs)):
-        if light:
-            total = total + await sync_account_light(int(accs[i]["id"]))
-        else:
-            Json r = await sync_account(int(accs[i]["id"]))
-            total = total + int(r["total"])
+        state.set("fail_reason", "")
+        try:
+            if light:
+                total = total + await sync_account_light(int(accs[i]["id"]))
+            else:
+                Json r = await sync_account(int(accs[i]["id"]))
+                total = total + int(r["total"])
+        catch e:
+            errors.add({ "account": accs[i]["name"], "message": fail_reason(e.message) })
     state.set("syncing", "")
     await announce_new(lines_of(str(state.get("newmail", ""))))
     state.set("newmail", "")
-    return { "added": total }
+    return { "added": total, "errors": errors }
 
 post endpoint("/api/sync"):
     require api_ok() else status(401)
@@ -297,10 +306,11 @@ post endpoint("/api/sync"):
 fn void announce_new(List<string> lines):
     if len(lines) == 0:
         return
+    string lang = await ui_lang()
     if len(lines) == 1:
         List<string> one = lines[0].split("\t")
         string subject = len(one) > 1 ? one[1].trim() : ""
-        await notify_new(1, one[0], subject == "" ? "(sin asunto)" : subject)
+        await notify_new(1, one[0], subject == "" ? pick(lang, "(no subject)", "(sin asunto)", "(nessun oggetto)", "(sans objet)", "(kein Betreff)") : subject)
         return
     string who = ""
     int names = 0
@@ -310,7 +320,8 @@ fn void announce_new(List<string> lines):
             names = names + 1
             if names <= 3:
                 who = who + (who == "" ? "" : ", ") + n
-    await notify_new(len(lines), str(len(lines)) + " mensajes nuevos", who + (names > 3 ? " y otros" : ""))
+    await notify_new(len(lines), str(len(lines)) + pick(lang, " new messages", " mensajes nuevos", " nuovi messaggi", " nouveaux messages", " neue Nachrichten"),
+        who + (names > 3 ? pick(lang, " and others", " y otros", " e altri", " et d'autres", " und weitere") : ""))
 
 # Como servicio no hay página que sondee: el servidor sincroniza solo (con la ventana, lo hace su JS cada 30 s).
 every "1m":

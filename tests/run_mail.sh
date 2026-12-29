@@ -296,7 +296,7 @@ TEST=$(curl -s -m 30 localhost:$WEB/api/accounts/test -d email=yo@x.com -d passw
 python3 - "$TEST" <<'PY' && echo "ok   probar cuenta: IMAP y SMTP correctos" || { echo "FAIL probar cuenta correcta"; fail=1; }
 import sys, json
 r = json.loads(sys.argv[1]); assert r["imap"]["ok"] and r["smtp"]["ok"], r
-assert "carpetas" in r["imap"]["message"], r
+assert "folders" in r["imap"]["message"], r
 PY
 BAD=$(curl -s -m 30 localhost:$WEB/api/accounts/test -d email=yo@x.com -d password=pw -d imap_host=127.0.0.1 -d imap_port=$IMAP -d imap_tls=none -d smtp_host=127.0.0.1 -d smtp_port=1 -d smtp_tls=none)
 python3 - "$BAD" <<'PY' && echo "ok   probar cuenta: un SMTP caído se señala sin tumbar el IMAP" || { echo "FAIL probar cuenta con SMTP caído"; fail=1; }
@@ -329,12 +329,20 @@ check "$(cat "$T/app/data/notified.txt" 2>/dev/null)" 'p@x.com|Otra cosa' "aviso
 add 901 "$(printf 'From: Ana Gil <ana@z.com>\r\nMessage-ID: <n2@x>\r\nSubject: Uno\r\nDate: Tue, 06 Oct 2026 13:01:00 +0000\r\n\r\nt\r\n')"
 add 902 "$(printf 'From: Luis <luis@z.com>\r\nMessage-ID: <n3@x>\r\nSubject: Dos\r\nDate: Tue, 06 Oct 2026 13:02:00 +0000\r\n\r\nt\r\n')"
 curl -s -m 60 -XPOST localhost:$WEB/api/sync >/dev/null
-check "$(tail -n 1 "$T/app/data/notified.txt" 2>/dev/null)" '4 mensajes nuevos|Ana Gil, Luis' "aviso con varios correos (2 cuentas × 2): recuento y remitentes sin repetir"
+check "$(tail -n 1 "$T/app/data/notified.txt" 2>/dev/null)" '4 new messages|Ana Gil, Luis' "aviso con varios correos (2 cuentas × 2): recuento y remitentes sin repetir"
 # ── preferencias de diseño ──
 curl -s -m 5 -XPOST localhost:$WEB/api/pref -d "key=glass_opacity&value=30" >/dev/null
 curl -s -m 5 -XPOST localhost:$WEB/api/pref -d "key=glass_opacity&value=40" >/dev/null
 check "$(curl -s -m 5 localhost:$WEB/api/prefs)" '"value":"40"' "preferencia guardada y sobrescrita"
 check "$(curl -s -o /dev/null -w '%{http_code}' -m 5 -XPOST localhost:$WEB/api/pref -d "key=otra&value=1")" 400 "preferencia desconocida: 400"
+check "$(curl -s -o /dev/null -w '%{http_code}' -m 5 -XPOST localhost:$WEB/api/pref -d "key=lang&value=es")" 204 "preferencia de idioma"
+# ── búsqueda en todas las carpetas y límite de la lista ──
+if [ "$(Q 'Lote A')" = "[]" ]; then echo "ok   la búsqueda normal se queda en la carpeta"; else echo "FAIL la búsqueda normal sale de la carpeta"; fail=1; fi
+check "$(curl -s -m 5 "localhost:$WEB/api/messages?role=inbox&scope=all&q=Lote")" '"role":"archive"' "scope=all busca en todas las carpetas y dice en cuál está"
+check "$(curl -s -m 5 "localhost:$WEB/api/messages?role=inbox&limit=1" | python3 -c "import sys,json; print(len(json.load(sys.stdin)))")" 1 "limit recorta la lista"
+# ── una cuenta que falla no detiene a las demás ni bloquea el siguiente sync ──
+rm -f "$T/secret_1"
+for n in 1 2; do check "$(curl -s -m 60 -XPOST localhost:$WEB/api/sync)" '"account":"Oficina","message":"no hay contraseña' "sync $n: el fallo de una cuenta se devuelve con su nombre"; done
 # ── secreto de la API local ──
 check "$(stat -c %a "$T/app/api-token")" 600 "api-token con modo 600"
 check "$(command curl -s -o /dev/null -w '%{http_code}' -m 5 localhost:$WEB/api/accounts)" 401 "sin secreto: 401"

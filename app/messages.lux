@@ -12,7 +12,8 @@ fn string fts_query(string q):
     return out
 
 # role = inbox|sent|drafts|trash|junk|archive; account = 0 para todas; q = búsqueda de texto completo
-# (asunto, remitente y cuerpo, sin distinguir acentos ni mayúsculas).
+# (asunto, remitente y cuerpo, sin distinguir acentos ni mayúsculas); scope = all la extiende a todas las
+# carpetas. limit = cuántas filas como mucho (la interfaz pide más con "Cargar más").
 get endpoint("/api/messages"):
     require api_ok() else status(401)
     db_init()
@@ -20,12 +21,16 @@ get endpoint("/api/messages"):
     int account = int(query("account", "0"))
     int folder = int(query("folder", "0"))   # una carpeta concreta (p. ej. una propia del servidor); si no, por rol
     string fts = fts_query(query("q", ""))
+    int everywhere = query("scope", "") == "all" ? 1 : 0
+    int top = int(query("limit", "200"))
+    if top < 1 or top > 5000:
+        top = 200
     if fts == "":
         # Una fila por conversación (dentro de la carpeta): la del mensaje más reciente, con cuántos
         # mensajes tiene y cuántos sin leer.
         return await sqlite.query("""
             select m.id, m.account_id, m.folder_id, m.thread_id, a.color, a.name as account_name, m.subject, m.from_name, m.from_email,
-                   m.to_text, m.date, m.seen, m.has_att, m.snippet,
+                   m.to_text, m.date, m.seen, m.has_att, m.snippet, f.role, f.path,
                    (select count(*) from messages t join folders tf on tf.id = t.folder_id
                      where t.account_id = m.account_id and t.thread_id = m.thread_id and tf.id = f.id) as thread_count,
                    (select count(*) from messages t join folders tf on tf.id = t.folder_id
@@ -35,16 +40,16 @@ get endpoint("/api/messages"):
               and m.id = (select t.id from messages t join folders tf on tf.id = t.folder_id
                           where t.account_id = m.account_id and t.thread_id = m.thread_id and tf.id = f.id
                           order by t.date desc, t.id desc limit 1)
-            order by m.date desc limit 200
-            """, folder, folder, folder, role, account, account)
+            order by m.date desc limit ?
+            """, folder, folder, folder, role, account, account, top)
     return await sqlite.query("""
         select m.id, m.account_id, m.folder_id, m.thread_id, a.color, a.name as account_name, m.subject, m.from_name, m.from_email,
-               m.to_text, m.date, m.seen, m.has_att, snippet(search, 2, '', '', '…', 12) as snippet, 1 as thread_count, 1 - m.seen as thread_unseen
+               m.to_text, m.date, m.seen, m.has_att, snippet(search, 2, '', '', '…', 12) as snippet, f.role, f.path, 1 as thread_count, 1 - m.seen as thread_unseen
         from search join messages m on m.id = search.rowid
         join folders f on f.id = m.folder_id join accounts a on a.id = m.account_id
-        where search match ? and ((? > 0 and f.id = ?) or (? = 0 and f.role = ?)) and (? = 0 or m.account_id = ?)
-        order by m.date desc limit 200
-        """, fts, folder, folder, folder, role, account, account)
+        where search match ? and (? = 1 or (? > 0 and f.id = ?) or (? = 0 and f.role = ?)) and (? = 0 or m.account_id = ?)
+        order by m.date desc limit ?
+        """, fts, everywhere, folder, folder, folder, role, account, account, top)
 
 get endpoint("/api/folders"):
     require api_ok() else status(401)
@@ -118,7 +123,7 @@ post endpoint("/api/pref"):
     db_init()
     string key = form("key", "")
     string value = form("value", "")
-    require key == "glass" or key == "glass_blur" or key == "glass_opacity" or key == "glass_blur_strength" else status(400)
+    require ["glass", "glass_blur", "glass_opacity", "glass_blur_strength", "lang", "theme", "text_size", "sidebar", "remote_images"].contains(key) else status(400)
     require len(value) <= 16 else status(400)
     await sqlite.exec("insert into prefs(key, value) values(?, ?) on conflict(key) do update set value = excluded.value", key, value)
     return status(204)

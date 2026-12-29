@@ -1,4 +1,4 @@
-// main.js — carpetas | pestañas (Bandeja + un correo por pestaña). Todo texto externo se inserta con textContent.
+// main.js — carpetas | lista | lector. Los textos van en inglés dentro de t(): sus traducciones, en i18n.js. Todo texto externo se inserta con textContent.
 // El secreto de la API local llega en la URL como #t=… (lo pone el shell: ventana de escritorio o actividad de Android);
 // todas las peticiones a /api (y /menu) lo llevan en X-Mail-Token. Sin él el servidor responde 401.
 const TOKEN = (() => {
@@ -12,9 +12,13 @@ window.fetch = (url, opts = {}) => {
   return nativeFetch(url, opts);
 };
 const $ = (s) => document.querySelector(s);
-const state = { safe: new Set(), tab: 0, role: "inbox", account: 0, q: "", sel: 0, selThread: "", selAccount: 0, folder: 0, rows: [], selected: new Map(), anchor: -1, accounts: [], folders: [] };
-const ROLES = [["inbox", "Entrada"], ["sent", "Enviados"], ["drafts", "Borradores"], ["archive", "Archivo"], ["junk", "Spam"], ["trash", "Papelera"]];
+const NARROW = matchMedia("(max-width:820px)");   // una sola columna: las carpetas son un cajón y el lector tapa la lista
+const PAGE = 200;
+const state = { safe: new Set(), open: 0, current: null, thread: [], role: "inbox", account: 0, folder: 0, q: "", scope: "all", limit: PAGE, sel: 0, selThread: "", selAccount: 0,
+  rows: [], loaded: false, selected: new Map(), anchor: -1, accounts: [], folders: [] };
+const ROLES = [["inbox", "Inbox"], ["sent", "Sent"], ["drafts", "Drafts"], ["archive", "Archive"], ["junk", "Spam"], ["trash", "Trash"]];   // claves de i18n.js
 const ROLE_NAME = Object.fromEntries(ROLES);
+const roleName = (role) => t(ROLE_NAME[role] === "Archive" ? "Archive (folder)" : ROLE_NAME[role]);
 
 const api = async (url, opts) => {
   const r = await fetch(url, opts);
@@ -28,62 +32,97 @@ const el = (tag, attrs = {}, text = "") => {
   if (text) e.textContent = text;
   return e;
 };
+// Iconos de trazo (24×24); decorativos: el nombre lo da el texto o el aria-label del botón.
+const ICONS = {
+  inbox: "M4 13l3-8h10l3 8v6H4zM4 13h5l1 3h4l1-3h5", sent: "M4 12l16-8-6 16-3-7z", drafts: "M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h4", archive: "M4 4h16v4H4zM6 8v12h12V8M10 12h4",
+  junk: "M12 4l9 16H3zM12 10v4M12 17v.5", trash: "M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5", folder: "M3 6h6l2 2h10v11H3z", pen: "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3",
+  plus: "M12 5v14M5 12h14", minus: "M6 12h12", x: "M6 6l12 12M18 6L6 18", menu: "M4 7h16M4 12h16M4 17h16", panel: "M4 5h16v14H4zM9 5v14", sync: "M20 11a8 8 0 00-14-4L4 9M4 4v5h5M4 13a8 8 0 0014 4l2-2M20 20v-5h-5",
+  search: "M11 5a6 6 0 100 12 6 6 0 000-12M16 16l4 4", back: "M11 5l-7 7 7 7M4 12h16", reply: "M9 6l-6 6 6 6M3 12h11a6 6 0 016 6", more: "M5 12h.5M12 12h.5M19 12h.5", clip: "M8 12l6-6a3 3 0 014 4l-8 8a5 5 0 01-7-7l7-7",
+  gear: "M12 9a3 3 0 100 6 3 3 0 000-6M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M5.6 18.4l2.2-2.2M16.2 7.8l2.2-2.2",
+};
+function icon(name) {
+  const NS = "http://www.w3.org/2000/svg", s = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path");
+  for (const [k, v] of Object.entries({ class: "icon", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" })) s.setAttribute(k, v);
+  p.setAttribute("d", ICONS[name]);
+  s.append(p);
+  return s;
+}
+document.querySelectorAll("[data-icon]").forEach((e) => e.prepend(icon(e.dataset.icon)));
+const iconBtn = (name, label, cls = "") => { const b = el("button", { type: "button", class: cls, title: label, "aria-label": label }); b.append(icon(name)); return b; };
+
 // Iniciales para los avatares redondos de la lista y del lector.
 const initials = (s) => (s || "?").trim().split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase() || "?";
-const avatarEl = (label, color, cls = "") => {
-  const c = color || "#d97757";
-  return el("span", { class: "avatar" + (cls ? " " + cls : ""), style: `background:${c}2b;color:${c}` }, initials(label));
-};
+const avatarEl = (label, color, tag = "span") => el(tag, { class: "avatar", style: `--c:${color || "#d97757"}`, ...(tag === "span" && { "aria-hidden": "true" }) }, initials(label));
 const fmtDate = (ts) => {
   if (!ts) return "";
   const d = new Date(ts * 1000), now = new Date();
   return d.toDateString() === now.toDateString()
-    ? d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-    : d.toLocaleDateString([], { day: "numeric", month: "short", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
+    ? d.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString(lang, { day: "numeric", month: "short", year: d.getFullYear() === now.getFullYear() ? undefined : "numeric" });
 };
+const fmtLong = (ts) => ts ? new Date(ts * 1000).toLocaleString(lang, { day: "numeric", month: "short", year: new Date(ts * 1000).getFullYear() === new Date().getFullYear() ? undefined : "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+const accountOf = (id) => state.accounts.find((a) => a.id === id);
+
+// Sustituye los hijos de `box` sin perder el foco del teclado: los elementos con data-key se reconocen entre un pintado y otro.
+function repaint(box, nodes) {
+  const key = box.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+  box.replaceChildren(...nodes);
+  if (key) [...box.querySelectorAll("[data-key]")].find((e) => e.dataset.key === key)?.focus({ preventScroll: true });
+}
 
 function renderNav() {
-  const nav = $("#nav");
-  nav.replaceChildren();
-  const ROLE_ICON = { inbox: "◱", sent: "➤", drafts: "✎", archive: "▤", junk: "⚠", trash: "♲" };
   const unseen = (acc, role) => state.folders.filter((f) => f.role === role && (!acc || f.account_id === acc)).reduce((n, f) => n + f.unseen, 0);
+  const out = [];
   // role: carpeta con rol (Entrada, Archivo...); folder: carpeta propia del servidor, por id.
   const link = (label, acc, role, folder = null) => {
     const n = folder ? folder.unseen : unseen(acc, role);
     const here = state.account === acc && (folder ? state.folder === folder.id : !state.folder && state.role === role);
-    const a = el("a", { class: here ? "on" : "" });
-    a.append(el("span", { class: "ic" }, folder ? "▸" : ROLE_ICON[role] || "•"));
-    a.append(el("span", { class: "name" }, label));
+    const row = el("div", { class: "nav-row" + (here ? " on" : "") });
+    const name = n ? t("{name}, {n} unread", { name: label, n }) : label;
+    const a = el("button", { type: "button", class: "item", "data-key": `${acc}/${folder ? folder.id : role}`, title: name, "aria-label": name, ...(here && { "aria-current": "page" }) });
+    a.append(icon(folder ? "folder" : role === "junk" ? "junk" : role), el("span", { class: "name" }, label));
+    if (n) a.append(el("span", { class: "n" }, String(n)));
+    a.onclick = () => goTo(acc, folder ? "" : role, folder ? folder.id : 0);
+    row.append(a);
     if (folder) {
-      const edit = el("button", { class: "edit", title: "Renombrar o eliminar" }, "✎");
-      edit.onclick = (e) => { e.stopPropagation(); openFolderDialog(acc, folder); };
-      a.append(edit);
+      const edit = iconBtn("pen", t("Rename or delete {name}", { name: label }), "edit");
+      edit.onclick = () => openFolderDialog(acc, folder);
+      row.append(edit);
     }
-    a.append(el("span", { class: "n" }, n ? String(n) : ""));
-    a.onclick = () => { state.account = acc; state.role = folder ? "" : role; state.folder = folder ? folder.id : 0; renderNav(); showInbox(); };
-    return a;
+    return row;
   };
   const hasRole = (role, acc) => state.folders.some((f) => f.role === role && (!acc || f.account_id === acc));
   // Entrada, Enviados, Borradores y Papelera siempre; Archivo y Spam solo si el servidor los tiene.
   const shown = (role, acc) => ["inbox", "sent", "drafts", "trash"].includes(role) || hasRole(role, acc);
+  const heading = (label, color) => { const h = el("h2", { title: label }); h.append(el("span", { class: "dot", style: `background:${color}` }), el("span", { class: "t" }, label)); return h; };
 
-  const all = el("h3", {}, "Todas las cuentas");
-  all.prepend(el("span", { class: "dot", style: "background:var(--accent)" }));
-  nav.append(all);
-  ROLES.filter(([role]) => shown(role, 0)).forEach(([role, label]) => nav.append(link(label, 0, role)));
+  if (state.accounts.length !== 1) {   // con una sola cuenta, "Todas las cuentas" repetiría lo mismo
+    out.push(heading(t("All accounts"), "var(--accent)"));
+    ROLES.filter(([role]) => shown(role, 0)).forEach(([role]) => out.push(link(roleName(role), 0, role)));
+  }
   state.accounts.forEach((acc) => {
-    const h = el("h3", {}, acc.name);
-    h.prepend(el("span", { class: "dot", style: `background:${acc.color}` }));
-    const add = el("button", { class: "add", title: "Nueva carpeta" }, "＋");
+    const h = heading(acc.name, acc.color);
+    const add = iconBtn("plus", t("New folder in {name}", { name: acc.name })), gear = iconBtn("gear", t("Settings for {name}", { name: acc.name }));
     add.onclick = () => openFolderDialog(acc.id, null);
-    const gear = el("button", { class: "gear", title: "Ajustes de la cuenta" }, "⚙");
     gear.onclick = () => openSettings(acc);
     h.append(add, gear);
-    nav.append(h);
-    ROLES.filter(([role]) => shown(role, acc.id)).forEach(([role, label]) => nav.append(link(label, acc.id, role)));
+    out.push(h);
+    const id = state.accounts.length === 1 ? 0 : acc.id;
+    ROLES.filter(([role]) => shown(role, acc.id)).forEach(([role]) => out.push(link(roleName(role), id, role)));
     state.folders.filter((f) => f.account_id === acc.id && !f.role).sort((a, b) => a.path.localeCompare(b.path))
-      .forEach((f) => nav.append(link(f.path, acc.id, "", f)));
+      .forEach((f) => out.push(link(f.path, acc.id, "", f)));
   });
+  repaint($("#nav"), out);
+}
+function goTo(account, role, folder = 0) {
+  Object.assign(state, { account, role, folder, q: "", limit: PAGE, loaded: false, sel: 0, selThread: "", selAccount: 0 });
+  $("#search").value = "";
+  clearSelection();
+  if (NARROW.matches) closeReader();
+  $("#messages").scrollTop = 0;
+  drawer(false);
+  renderNav();
+  return loadList();
 }
 
 // ---- selección múltiple -------------------------------------------------------------------
@@ -99,7 +138,7 @@ function pickRange(idx) {
 }
 function clearSelection() { state.selected.clear(); state.anchor = -1; syncSelectionUI(); }
 
-// Marca las filas y pone en el lector el panel de acciones; sin selección, deja el lector como estaba.
+// Marca las filas y pone en el lector el panel de acciones; sin selección, vuelve lo que hubiera en el lector.
 let wasSelecting = false;
 function syncSelectionUI() {
   const n = state.selected.size;
@@ -110,89 +149,118 @@ function syncSelectionUI() {
     li.querySelector(".avatar").setAttribute("aria-checked", picked);
   });
   if (n > 0) { wasSelecting = true; renderSelectionPanel(); }
-  else if (wasSelecting) { wasSelecting = false; closeReader(); }
+  else if (wasSelecting) { wasSelecting = false; renderReader(); }
 }
 
-async function bulk(path, data) {
-  const ids = [...state.selected.keys()].join("\n");
-  try {
-    const res = await post(path, { ids, ...data });
-    if (res && res.failed) toast(`${res.failed} no se pudieron mover${res.error === "409" ? " (la cuenta no tiene esa carpeta)" : ""}.`);
-  } catch { toast("No se pudo completar la acción. Revisa la conexión."); }
+async function bulkSeen(seen) {
+  const ids = [...state.selected.keys()];
   clearSelection();
+  try { await post("/api/messages/seen", { ids: ids.join("\n"), seen }); }
+  catch { toast(t("The action could not be completed. Check your connection.")); }
   await refreshAll();
   sync();
 }
 
 function renderSelectionPanel() {
-  const r = $("#reader");
   const rows = [...state.selected.values()];
   const box = el("div", { class: "selection" });
-  box.append(el("h2", {}, `${rows.length} ${rows.length === 1 ? "conversación seleccionada" : "conversaciones seleccionadas"}`));
+  box.append(el("h2", { role: "status" }, rows.length === 1 ? t("1 conversation selected") : t("{n} conversations selected", { n: rows.length })));
   const actions = el("div", { class: "actions" });
-  const button = (label, fn, cls = "") => { const b = el("button", cls ? { class: cls } : {}, label); b.onclick = () => fn(b); actions.append(b); return b; };
-  const role = state.folder ? "" : state.role;
-  if (role !== "archive" && role !== "trash" && role !== "drafts") button("Archivar", () => bulk("/api/messages/move", { to: "archive" }));
-  if (role === "junk") button("No es spam", () => bulk("/api/messages/move", { to: "inbox" }));
-  else if (role !== "trash" && role !== "drafts") button("Spam", () => bulk("/api/messages/move", { to: "junk" }));
-  const mine = new Set(rows.map((m) => m.account_id));
-  if (mine.size === 1) button("Mover a…", () => openMovePicker([...mine][0], rows.map((m) => m.folder_id), (fid) => bulk("/api/messages/move", { to: "folder", folder_id: fid })));
-  button("Marcar leídas", () => bulk("/api/messages/seen", { seen: 1 }));
-  button("Marcar no leídas", () => bulk("/api/messages/seen", { seen: 0 }));
-  button(role === "trash" ? "Eliminar definitivamente" : "Eliminar", (b) => {
-    if (role !== "trash") return bulk("/api/messages/move", { to: "trash" });
-    if (b.dataset.sure !== "1") {   // definitivo: segunda pulsación
-      b.dataset.sure = "1"; b.textContent = "¿Seguro? Pulsa otra vez";
-      setTimeout(() => { b.dataset.sure = ""; b.textContent = "Eliminar definitivamente"; }, 3000);
-      return;
-    }
-    bulk("/api/messages/move", { to: "delete" });
-  });
-  box.append(actions);
+  const button = (label, fn) => { const b = el("button", { type: "button", "data-key": label }, label); b.onclick = () => fn(b); actions.append(b); };
+  const every = (role) => rows.every((m) => m.role === role), some = (...r) => rows.some((m) => r.includes(m.role));
+  if (!some("archive", "trash", "drafts")) button(t("Archive"), () => moveRows(rows, "archive"));
+  if (every("junk")) button(t("Not spam"), () => moveRows(rows, "inbox"));
+  else if (!some("junk", "trash", "drafts")) button(t("Spam"), () => moveRows(rows, "junk"));
+  if (new Set(rows.map((m) => m.account_id)).size === 1) button(t("Move to…"), () => moveTo(rows));
+  button(t("Mark as read"), () => bulkSeen(1));
+  button(t("Mark as unread"), () => bulkSeen(0));
+  button(every("trash") ? t("Delete permanently") : t("Delete"), (b) => deleteRows(rows, b));
   const more = el("div", { class: "actions" });
-  const all = el("button", {}, "Seleccionar todas las visibles");
-  all.onclick = () => { state.rows.forEach((m) => state.selected.set(m.id, m)); syncSelectionUI(); };
-  const none = el("button", {}, "Cancelar selección");
+  const all = el("button", { type: "button", "data-key": "all" }, t("Select all loaded")), none = el("button", { type: "button", "data-key": "none" }, t("Cancel selection"));
+  all.onclick = () => { visibleRows().forEach((m) => state.selected.set(m.id, m)); syncSelectionUI(); };
   none.onclick = clearSelection;
   more.append(all, none);
-  box.append(more, el("p", { class: "hint" }, "Ctrl+clic añade o quita · Mayús+clic selecciona un rango · Esc cancela"));
-  r.replaceChildren(box);
+  box.append(actions, more, el("p", { class: "hint" }, t("Ctrl+click adds or removes · Shift+click selects a range · Esc cancels")));
+  repaint($("#reader"), [box]);
 }
 
+// ---- lista ---------------------------------------------------------------------------------
+const threadKey = (m) => `${m.account_id}:${m.folder_id}:${m.thread_id}`;
+const hiddenThreads = new Set();   // movidas a la espera de confirmar (Deshacer): ya no se muestran
+const visibleRows = () => state.rows.filter((m) => !hiddenThreads.has(threadKey(m)));
+const isHere = (m) => m.id === state.sel || (m.thread_id === state.selThread && m.account_id === state.selAccount);
+const current = () => visibleRows().findIndex((m) => m.id === state.sel) >= 0 ? visibleRows().findIndex((m) => m.id === state.sel) : visibleRows().findIndex(isHere);
+
+let listSeq = 0, listPainted = "";
 async function loadList() {
-  const rows = await api(`/api/messages?${new URLSearchParams({ role: state.role, folder: state.folder, account: state.account, q: state.q })}`);
-  const ul = $("#messages");
-  ul.replaceChildren();
+  const seq = ++listSeq, searching = state.q.trim() !== "";
+  $("#search-scope").hidden = !searching;
+  document.querySelectorAll("#search-scope button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.scope === state.scope));
+  let rows;
+  try { rows = await api(`/api/messages?${new URLSearchParams({ role: state.role, folder: state.folder, account: state.account, q: state.q, scope: state.scope, limit: state.limit })}`); }
+  catch { if (seq === listSeq && !state.loaded) toast(t("The messages could not be loaded.")); return; }
+  if (seq !== listSeq) return;   // llegó tarde: ya se pidió otra lista
   state.rows = rows;
+  state.loaded = true;
   for (const id of [...state.selected.keys()]) if (!rows.some((r) => r.id === id)) state.selected.delete(id);   // ya no están en la lista
-  rows.forEach((m, idx) => {
-    const on = m.id === state.sel || (m.thread_id === state.selThread && m.account_id === state.selAccount);
-    const li = el("li", { style: `--c:${m.color}`, "data-id": m.id, class: (m.thread_unseen > 0 ? "unseen " : "") + (on ? "on " : "") + (state.selected.has(m.id) ? "picked" : "") });
-    const outgoing = state.role === "sent" || state.role === "drafts";   // ahí interesa el destinatario
-    const who = outgoing ? (m.to_text ? "Para: " + m.to_text : "(sin destinatario)") : m.from_name || m.from_email;
-    const main = el("div", { class: "msg-main" });
-    const r1 = el("div", { class: "row" });
-    const right = el("span", { class: "right" });
-    if (m.thread_count > 1) right.append(el("span", { class: "count", title: `${m.thread_count} mensajes en la conversación` }, String(m.thread_count)));
-    right.append(el("span", { class: "date" }, fmtDate(m.date)));
-    r1.append(el("span", { class: "from" }, who), right);
-    main.append(r1, el("div", { class: "subj", title: m.subject || "" }, (m.has_att ? "📎 " : "") + (m.subject || "(sin asunto)")));
-    // el avatar es el selector: al marcarlo se vuelve un círculo de acento con ✓
-    const av = avatarEl(who.replace(/^Para:\s*/, ""), m.color);
-    Object.assign(av, { title: "Seleccionar", role: "checkbox", onclick: (e) => { e.stopPropagation(); if (e.shiftKey && state.anchor >= 0) pickRange(idx); else togglePick(m, idx); } });
-    av.setAttribute("aria-checked", state.selected.has(m.id));
-    li.append(av, main);
-    li.oncontextmenu = (e) => showCtx(e, [["Abrir en pestaña", () => openMessage(m.id)], safeItem(m.from_email)]);
-    li.onclick = (e) => {
-      if (e.shiftKey && state.anchor >= 0) pickRange(idx);
-      else if (e.ctrlKey || e.metaKey || state.selected.size) togglePick(m, idx);   // con una selección en curso, un clic añade o quita
-      else openMessage(m.id);
-    };
-    ul.append(li);
-  });
+  renderList();
+}
+function renderTitle() {
+  const folder = state.folders.find((f) => f.id === state.folder), acc = accountOf(state.account);
+  $("#list-title").textContent = state.q.trim() ? t("Search results") : folder ? folder.path : roleName(state.role || "inbox");
+  const where = acc ? acc.name : state.accounts.length === 1 ? state.accounts[0].email : state.accounts.length ? t("All accounts") : "";
+  $("#list-sub").textContent = where + (lastSync ? ` · ${t("Updated {time}", { time: lastSync.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" }) })}` : "");
+}
+function renderList(reveal = false) {
+  renderTitle();
+  const ul = $("#messages"), rows = visibleRows(), searching = state.q.trim() !== "", cur = current();
+  // El sondeo repinta cada 30 s: si no ha cambiado nada no se toca el DOM (foco, desplazamiento y lector de pantalla intactos).
+  const sig = JSON.stringify([rows, cur, lang, state.loaded, state.limit, state.account, state.role, state.folder, searching, state.scope, state.accounts, state.rows.length, new Date().toDateString()]);
+  if (sig !== listPainted) {
+    listPainted = sig;
+    const items = rows.map((m, idx) => {
+      const li = el("li", { style: `--c:${m.color}`, "data-id": m.id, class: (m.thread_unseen > 0 ? "unseen " : "") + (idx === cur ? "on" : "") });
+      const outgoing = m.role === "sent" || m.role === "drafts";   // ahí interesa el destinatario
+      const who = outgoing ? m.to_text || t("(no recipient)") : m.from_name || m.from_email;
+      const main = el("button", { type: "button", class: "msg-main", "data-key": "m" + m.id, tabindex: idx === Math.max(cur, 0) ? 0 : -1, ...(idx === cur && { "aria-current": "true" }) });
+      const r1 = el("span", { class: "row" }), r2 = el("span", { class: "row" }), right = el("span", { class: "right" });
+      if (m.thread_count > 1) { const c = el("span", { class: "count", title: t("{n} messages in the conversation", { n: m.thread_count }) }, String(m.thread_count)); right.append(c); }
+      right.append(el("span", { class: "date" }, fmtDate(m.date)));
+      const from = el("span", { class: "from" }, outgoing ? t("To: {who}", { who }) : who);
+      if (m.thread_unseen > 0) from.prepend(el("span", { class: "sr" }, t("Unread") + ". "));
+      r1.append(from, right);
+      const subj = el("span", { class: "subj", title: m.subject || "" }, m.subject || t("(no subject)"));
+      if (m.has_att) { const c = icon("clip"); c.removeAttribute("aria-hidden"); c.setAttribute("role", "img"); c.setAttribute("aria-label", t("Has attachments")); subj.prepend(c, " "); }
+      r2.append(subj);
+      // De qué cuenta (y, al buscar en todas, de qué carpeta) es: con texto, no solo con el color.
+      const place = [searching && state.scope === "all" ? (m.role ? roleName(m.role) : m.path) : "", !state.account && state.accounts.length > 1 ? m.account_name : ""].filter(Boolean).join(" · ");
+      if (place) r2.append(el("span", { class: "acc", title: place }, place));
+      main.append(r1, r2);
+      // el avatar es el selector: al marcarlo se vuelve un círculo de acento con ✓
+      const av = avatarEl(who, m.color, "button");
+      for (const [k, v] of Object.entries({ type: "button", role: "checkbox", title: t("Select"), "aria-label": t("Select the conversation with {who}", { who }), "aria-checked": "false", "data-key": "s" + m.id, tabindex: main.tabIndex })) av.setAttribute(k, v);
+      av.onclick = (e) => { e.stopPropagation(); if (e.shiftKey && state.anchor >= 0) pickRange(idx); else togglePick(m, idx); };
+      li.append(av, main);
+      li.oncontextmenu = (e) => showMenu(e, rowMenu(m));
+      li.onclick = (e) => {
+        if (e.shiftKey && state.anchor >= 0) pickRange(idx);
+        else if (e.ctrlKey || e.metaKey || state.selected.size) togglePick(m, idx);   // con una selección en curso, un clic añade o quita
+        else openMessage(m.id);
+      };
+      li.ondblclick = () => { if (!NARROW.matches && !state.selected.size) openMessage(m.id, true); };
+      li.onauxclick = (e) => { if (e.button === 1 && !NARROW.matches) openMessage(m.id, true); };
+      return li;
+    });
+    if (!rows.length) items.push(el("li", { class: "none" }, !state.loaded ? t("Loading…") : !state.accounts.length ? t("No accounts yet") : searching ? t("No results") : t("No messages")));
+    else if (state.rows.length >= state.limit) {   // el servidor cortó la lista
+      const li = el("li", { class: "more" }), b = el("button", { type: "button", "data-key": "more" }, t("Load more"));
+      b.onclick = () => { state.limit += PAGE; loadList(); };
+      li.append(b); items.push(li);
+    }
+    repaint(ul, items);
+  }
   syncSelectionUI();
-  ul.querySelector("li.on")?.scrollIntoView({ block: "nearest" });
-  if (!rows.length) ul.append(el("li", { class: "none" }, "Sin mensajes"));
+  if (reveal) ul.querySelector("li.on")?.scrollIntoView({ block: "nearest" });
 }
 
 // El HTML del correo va en un iframe sin scripts ni acceso al origen, con CSP que solo deja
@@ -240,9 +308,11 @@ function clearLightBackgrounds(d) {
     if (c && (c[3] ?? 1) > 0 && Math.min(c[0], c[1], c[2]) >= 235) n.style.setProperty("background-color", "transparent", "important");
   }
 }
-// Tema oscuro: el correo se pinta invertido y las imágenes se devuelven a su color.
-function htmlDoc(html, safe) {
-  const csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data: https: http:";
+const isLight = () => prefs.theme === "light" || (prefs.theme === "system" && matchMedia("(prefers-color-scheme:light)").matches);
+const remoteImg = (d) => /(?:src|srcset|background)\s*=\s*["']?\s*https?:|url\(\s*["']?\s*https?:/i.test(d);
+// Tema oscuro: el correo se pinta invertido y las imágenes se devuelven a su color. En el claro se ve tal cual.
+function htmlDoc(html, safe, images) {
+  const csp = `default-src 'none'; style-src 'unsafe-inline'; img-src data:${images ? " https: http:" : ""}`;
   const doc = new DOMParser().parseFromString(html, "text/html");   // inerte: no carga nada ni ejecuta scripts
   linkify(doc.body);
   doc.querySelectorAll("script,object,embed,iframe").forEach((n) => n.remove());
@@ -250,264 +320,382 @@ function htmlDoc(html, safe) {
   // Los correos con su propio modo oscuro (Google, GitHub...) ya vienen oscuros: con la inversión de abajo quedarían claros al revés. Se les dice que no hay modo oscuro.
   doc.querySelectorAll("style").forEach((st) => { st.textContent = st.textContent.replace(/prefers-color-scheme\s*:\s*dark/gi, "prefers-color-scheme:light"); });
   if (!safe) doc.querySelectorAll("img").forEach((i) => tinyImg(i) && i.remove());
-  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="color-scheme" content="light"><style>html{background:transparent;filter:invert(1) hue-rotate(180deg)}img,video,picture,svg,[style*=background-image]{filter:invert(1) hue-rotate(180deg)}</style><base target="_blank"><body style="font:14px system-ui;margin:16px;background:transparent;color:#222">${doc.head.innerHTML}${doc.body.innerHTML}`;
+  const invert = isLight() ? "" : "html{filter:invert(1) hue-rotate(180deg)}img,video,picture,svg,[style*=background-image]{filter:invert(1) hue-rotate(180deg)}";
+  return `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="color-scheme" content="light"><style>html{background:transparent}${invert}</style><base target="_blank"><body style="font:${prefs.text_size}px system-ui;margin:16px;background:transparent;color:#222">${doc.head.innerHTML}${doc.body.innerHTML}`;
 }
 
 // Conversación del mensaje abierto: todos sus mensajes (también los enviados desde otra carpeta).
-const ROLE_LABEL = { sent: "Enviado", drafts: "Borrador", trash: "Papelera", archive: "Archivo", junk: "Spam" };
 function threadList(thread, currentId) {
   const box = el("details", { class: "thread" });
-  box.append(el("summary", {}, `Conversación · ${thread.length} mensajes`));
+  box.append(el("summary", {}, t("Conversation · {n} messages", { n: thread.length })));
   const ul = el("ul");
-  thread.forEach((t) => {
-    const li = el("li", { class: (t.id === currentId ? "on " : "") + (t.seen ? "" : "unseen") });
-    const label = ROLE_LABEL[t.role] ? ` · ${ROLE_LABEL[t.role]}` : "";
-    li.append(el("span", { class: "who" }, t.from_name || t.from_email), el("span", { class: "when" }, `${new Date(t.date * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}${label}`));
-    if (t.id !== currentId) li.onclick = () => openMessage(t.id);
+  thread.forEach((m) => {
+    const li = el("li"), b = el("button", { type: "button", class: m.seen ? "" : "unseen", ...(m.id === currentId && { "aria-current": "true" }) });
+    b.append(el("span", { class: "who" }, m.from_name || m.from_email), el("span", { class: "when" }, fmtLong(m.date) + (m.role && m.role !== "inbox" ? ` · ${roleName(m.role)}` : "")));
+    b.onclick = () => m.id !== currentId && openMessage(m.id);
+    li.append(b);
     ul.append(li);
   });
   box.append(ul);
   return box;
 }
 
-// ---- mover a una carpeta cualquiera de la cuenta ----------------------------------------------
-function openMovePicker(accountId, excludeFolderIds, onPick) {
-  const list = $("#move-list");
-  list.replaceChildren();
-  const mine = state.folders.filter((f) => f.account_id === accountId && !excludeFolderIds.includes(f.id));
-  const item = (label, f) => { const li = el("li", {}, label); li.onclick = () => { $("#move-dialog").close(); onPick(f.id); }; list.append(li); };
-  ROLES.forEach(([role, label]) => mine.filter((f) => f.role === role).forEach((f) => item(label, f)));
+// ---- menú emergente (clic derecho, tecla Menú y "Más") ------------------------------------------
+const domainOf = (email) => (email || "").split("@")[1]?.trim().toLowerCase() || "";
+const ctx = el("ul", { id: "ctx", role: "menu", hidden: "" });
+document.body.append(ctx);
+let ctxOpener = null;
+function hideCtx(refocus = false) {
+  if (ctx.hidden) return;
+  ctx.hidden = true;
+  if (ctxOpener?.hasAttribute("aria-expanded")) ctxOpener.setAttribute("aria-expanded", "false");
+  if (refocus) ctxOpener?.focus();
+}
+function showMenu(e, items) {
+  items = items.filter(Boolean);
+  if (!items.length) return;
+  e.preventDefault(); e.stopPropagation();
+  const byKey = e.type === "click" || (!e.clientX && !e.clientY);
+  ctxOpener = byKey ? e.target.closest("button") || document.activeElement : document.activeElement;
+  if (e.type === "click") ctxOpener.setAttribute("aria-expanded", "true");
+  ctx.replaceChildren(...items.map(([label, fn]) => {
+    const li = el("li", { role: "none" }), b = el("button", { type: "button", role: "menuitem", tabindex: -1 }, label);
+    b.onclick = (ev) => { ev.stopPropagation(); hideCtx(true); fn(); };
+    li.append(b);
+    return li;
+  }));
+  ctx.hidden = false;
+  const at = byKey ? ctxOpener.getBoundingClientRect() : null;
+  ctx.style.left = Math.max(4, Math.min(at ? at.left : e.clientX, innerWidth - ctx.offsetWidth - 4)) + "px";
+  ctx.style.top = Math.max(4, Math.min(at ? at.bottom + 4 : e.clientY, innerHeight - ctx.offsetHeight - 4)) + "px";
+  ctx.querySelector("button").focus();
+}
+ctx.addEventListener("keydown", (e) => {
+  const all = [...ctx.querySelectorAll("button")], i = all.indexOf(document.activeElement);
+  const to = { ArrowDown: (i + 1) % all.length, ArrowUp: (i - 1 + all.length) % all.length, Home: 0, End: all.length - 1 }[e.key];
+  if (to !== undefined) all[to].focus();
+  else if (e.key === "Escape" || e.key === "Tab") hideCtx(true);
+  else if (e.key !== "Enter" && e.key !== " ") { e.stopPropagation(); return; }
+  else { e.stopPropagation(); return; }
+  e.preventDefault(); e.stopPropagation();
+});
+document.addEventListener("click", () => hideCtx());
+window.addEventListener("blur", () => hideCtx());
+async function setSafe(domain, safe) {
+  try { await post("/api/safe-domain", { domain, safe: safe ? 1 : 0 }); } catch { toast(t("The domain could not be saved.")); return; }
+  safe ? state.safe.add(domain) : state.safe.delete(domain);
+  toast(safe ? t("{domain}: its images always load.", { domain }) : t("{domain}: tracking pixels are filtered again.", { domain }));
+  if (domainOf(state.current?.from_email) === domain) renderReader();   // repinta con el nuevo ajuste
+}
+const safeItem = (email) => {
+  const domain = domainOf(email);
+  if (!domain) return null;
+  return state.safe.has(domain) ? [t("Remove {domain} from trusted image domains", { domain }), () => setSafe(domain, false)] : [t("Trust {domain} for images", { domain }), () => setSafe(domain, true)];
+};
+const canArchive = (m) => !["archive", "drafts", "trash"].includes(m.role);
+const spamItem = (m) => m.role === "junk" ? [t("Not spam"), () => moveRows([m], "inbox")] : !["drafts", "trash"].includes(m.role) && [t("Mark as spam"), () => moveRows([m], "junk")];
+const rowMenu = (m) => [
+  !NARROW.matches && [t("Open in tab"), () => openMessage(m.id, true)],
+  canArchive(m) && [t("Archive"), () => moveRows([m], "archive")],
+  spamItem(m),
+  [t("Move to…"), () => moveTo([m])],
+  m.role !== "drafts" && [t("Mark as unread"), () => markUnread(m)],
+  m.role !== "trash" && [t("Delete"), () => moveRows([m], "trash")],
+  safeItem(m.from_email),
+];
+
+// ---- mover, archivar y eliminar, con Deshacer ----------------------------------------------------
+// Las filas se ocultan al momento y la petición sale al acabar el plazo: deshacer es no enviarla.
+// Si la app se cierra antes no se pierde nada: el mensaje sigue donde estaba.
+const UNDO_MS = 8000;
+let pendingMove = null;
+const MOVED = { archive: "Archived", trash: "Moved to Trash", junk: "Marked as spam", inbox: "Moved to Inbox", folder: "Moved to {name}" };
+function moveRows(rows, to, folderId = 0) {
+  if (!rows.length) return;
+  if (to !== "folder" && to !== "delete") {
+    const lacking = rows.find((m) => !state.folders.some((f) => f.account_id === m.account_id && f.role === to));
+    if (lacking) { toast(t("{account} has no such folder on the server.", { account: accountOf(lacking.account_id)?.name || "" })); return; }
+  }
+  flushMove();
+  const before = visibleRows(), keys = rows.map(threadKey);
+  const idx = before.findIndex((m) => keys.includes(threadKey(m)));
+  const onScreen = state.current && keys.includes(threadKey(state.current)), hadFocus = $("#messages").contains(document.activeElement) || $("#reader").contains(document.activeElement);
+  const move = { ids: rows.map((m) => m.id), keys, to, folderId, timer: 0 };
+  keys.forEach((k) => hiddenThreads.add(k));
+  state.selected.clear(); state.anchor = -1; wasSelecting = false;
+  tabs.filter((x) => keys.includes(x.key)).map((x) => x.id).forEach(dropTab);
+  if (onScreen) { state.open = 0; state.current = null; $("#app").classList.remove("reading"); }
+  renderTabs(); renderReader();
+  const after = visibleRows(), next = idx < 0 ? null : after[Math.min(idx, after.length - 1)];   // el resaltado pasa al siguiente, sin abrirlo (abrirlo lo marcaría leído)
+  Object.assign(state, { sel: next?.id || 0, selThread: next?.thread_id || "", selAccount: next?.account_id || 0 });
+  renderList(true);
+  if (hadFocus) focusRow();
+  if (to === "delete") { pendingMove = move; return flushMove(); }   // definitivo: ya se confirmó con la segunda pulsación
+  const name = to === "folder" ? state.folders.find((f) => f.id === folderId)?.path : "";
+  move.timer = setTimeout(flushMove, UNDO_MS);
+  pendingMove = move;
+  toast((rows.length > 1 ? rows.length + " · " : "") + t(MOVED[to], { name }), UNDO_MS, { label: t("Undo"), fn: undoMove });
+}
+function undoMove() {
+  if (!pendingMove) return;
+  clearTimeout(pendingMove.timer);
+  pendingMove.keys.forEach((k) => hiddenThreads.delete(k));
+  const id = pendingMove.ids[0];
+  pendingMove = null;
+  const m = state.rows.find((r) => r.id === id);
+  if (m) Object.assign(state, { sel: m.id, selThread: m.thread_id, selAccount: m.account_id });
+  renderList(true);
+  toast(t("Undone"), 2000);
+}
+async function flushMove() {
+  const move = pendingMove;
+  if (!move) return;
+  pendingMove = null;
+  clearTimeout(move.timer);
+  if (toastAction === undoMove) hideToast();
+  try {
+    const res = await post("/api/messages/move", { ids: move.ids.join("\n"), to: move.to, folder_id: move.folderId });
+    if (res?.failed) toast(t("{n} could not be moved.", { n: res.failed }));
+  } catch { toast(t("The action could not be completed. Check your connection.")); }
+  await refreshAll().catch(() => {});
+  move.keys.forEach((k) => hiddenThreads.delete(k));
+  renderList();
+  sync();   // lo movido aparece en su nueva carpeta
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushMove(); });
+let confirmTimer;
+function deleteRows(rows, btn) {
+  const rest = rows.filter((m) => m.role !== "trash");
+  if (rest.length) return moveRows(rest, "trash");   // recuperable: sin confirmación
+  if (!btn) return toast(t("Delete permanently?"), 6000, { label: t("Delete"), fn: () => moveRows(rows, "delete") });
+  if (btn.dataset.sure !== "1") {                    // definitivo: segunda pulsación para confirmar
+    const label = btn.textContent;
+    btn.dataset.sure = "1"; btn.textContent = t("Sure? Press again");
+    clearTimeout(confirmTimer);
+    confirmTimer = setTimeout(() => { btn.dataset.sure = ""; btn.textContent = label; }, 3000);
+    return;
+  }
+  moveRows(rows, "delete");
+}
+function moveTo(rows) {
+  const list = $("#move-list"), out = [], exclude = rows.map((m) => m.folder_id);
+  const mine = state.folders.filter((f) => f.account_id === rows[0].account_id && !exclude.includes(f.id));
+  const item = (label, f) => { const li = el("li"), b = el("button", { type: "button" }, label); b.onclick = () => { $("#move-dialog").close(); moveRows(rows, "folder", f.id); }; li.append(b); out.push(li); };
+  ROLES.forEach(([role]) => mine.filter((f) => f.role === role).forEach((f) => item(roleName(role), f)));
   const custom = mine.filter((f) => !f.role).sort((a, b) => a.path.localeCompare(b.path));
-  if (custom.length) list.append(el("li", { class: "sep" }, "Otras carpetas"));
+  if (custom.length) out.push(el("li", { class: "sep" }, t("Other folders")));
   custom.forEach((f) => item(f.path, f));
+  list.replaceChildren(...out);
   $("#move-dialog").showModal();
 }
 $("#move-cancel").onclick = () => $("#move-dialog").close();
-
-// ---- acciones sobre el mensaje abierto --------------------------------------------------
-const NO_FOLDER = { 409: "Esta cuenta no tiene esa carpeta en el servidor." };
-// ---- menú contextual (clic derecho) ----------------------------------------------------------
-const domainOf = (email) => (email || "").split("@")[1]?.trim().toLowerCase() || "";
-const ctx = el("ul", { id: "ctx", hidden: "" });
-document.body.append(ctx);
-const hideCtx = () => { ctx.hidden = true; };
-function showCtx(e, items) {
-  items = items.filter(Boolean);
-  if (!items.length) return;
-  e.preventDefault();
-  ctx.replaceChildren(...items.map(([label, fn]) => { const li = el("li", {}, label); li.onclick = () => { hideCtx(); fn(); }; return li; }));
-  ctx.hidden = false;
-  ctx.style.left = Math.min(e.clientX, innerWidth - ctx.offsetWidth - 4) + "px";
-  ctx.style.top = Math.min(e.clientY, innerHeight - ctx.offsetHeight - 4) + "px";
-}
-document.addEventListener("click", hideCtx);
-window.addEventListener("blur", hideCtx);
-async function setSafe(domain, safe) {
-  try { await post("/api/safe-domain", { domain, safe: safe ? 1 : 0 }); } catch { toast("No se pudo guardar el dominio."); return; }
-  safe ? state.safe.add(domain) : state.safe.delete(domain);
-  toast(safe ? `${domain}: sus imágenes se cargan siempre.` : `${domain}: vuelve a filtrar píxeles de seguimiento.`);
-  if (state.tab && domainOf(state.current?.from_email) === domain) openMessage(state.tab);   // repinta con el nuevo ajuste
-}
-const safeItem = (email) => {
-  const d = domainOf(email);
-  if (!d) return null;
-  return state.safe.has(d) ? [`Quitar ${d} de dominios seguros`, () => setSafe(d, false)] : [`Marcar ${d} como seguro para imágenes`, () => setSafe(d, true)];
-};
-
-// ---- pestañas: la bandeja (state.tab = 0) y un correo abierto por pestaña (state.tab = id) ---------
-const tabs = [];   // { id, title, color }
-function renderTabs() {
-  const bar = $("#tabs");
-  const inbox = el("div", { class: "tab" + (state.tab ? "" : " on") }, "Bandeja");
-  inbox.onclick = showInbox;
-  bar.replaceChildren(inbox);
-  tabs.forEach((t) => {
-    const d = el("div", { class: "tab" + (state.tab === t.id ? " on" : ""), style: `--c:${t.color || "transparent"}`, title: t.title });
-    const x = el("button", { class: "x", title: "Cerrar pestaña (w)" }, "×");
-    x.onclick = (e) => { e.stopPropagation(); closeTab(t.id); };
-    d.append(el("span", { class: "t" }, t.title), x);
-    d.onclick = () => state.tab !== t.id && openMessage(t.id);
-    d.onauxclick = (e) => { if (e.button === 1) closeTab(t.id); };
-    bar.append(d);
-  });
-}
-function showInbox() {
-  state.tab = 0; state.current = null;
-  $("#app").classList.remove("reading");
-  renderTabs();
-  return loadList();
-}
-function closeTab(id) {
-  const i = tabs.findIndex((t) => t.id === id);
-  if (i < 0) return;
-  tabs.splice(i, 1);
-  if (state.tab !== id) return renderTabs();
-  const next = tabs[i] || tabs[i - 1];
-  next ? openMessage(next.id) : showInbox();
-}
-function stepTab(delta) {
-  const ids = [0, ...tabs.map((t) => t.id)];
-  const n = ids[(ids.indexOf(state.tab) + delta + ids.length) % ids.length];
-  n ? openMessage(n) : showInbox();
-}
-// Tras mover/eliminar/etc.: cierra la pestaña del correo abierto (o, en la bandeja, solo limpia la selección).
-function closeReader() {
-  if (state.tab) return closeTab(state.tab);
-  state.sel = 0; state.selThread = ""; state.selAccount = 0; state.current = null;
-  $("#reader").replaceChildren(el("p", { class: "empty" }, "Selecciona un mensaje"));
-}
-async function moveMessage(m, to, extra = {}) {
-  try { await post(`/api/message/${m.id}/move`, { to, scope: "thread", ...extra }); }
-  catch (e) { toast(NO_FOLDER[e.message] || "No se pudo completar la acción. Revisa la conexión."); return; }
-  closeReader();
-  await refreshAll();
-  sync();   // lo movido aparece en su nueva carpeta
-}
-let confirmTimer;
-function deleteMessage(m, btn) {
-  if (m.role !== "trash") return moveMessage(m, "trash");   // recuperable: sin confirmación
-  if (btn && btn.dataset.sure !== "1") {                    // definitivo: segunda pulsación para confirmar
-    btn.dataset.sure = "1"; btn.textContent = "¿Seguro? Pulsa otra vez";
-    clearTimeout(confirmTimer);
-    confirmTimer = setTimeout(() => { btn.dataset.sure = ""; btn.textContent = "Eliminar definitivamente"; }, 3000);
-    return;
-  }
-  return moveMessage(m, "delete");
-}
 async function markUnread(m) {
-  try { await post(`/api/message/${m.id}/unseen`); } catch { toast("No se pudo marcar como no leído."); return; }
-  closeReader();
+  if (state.open && state.current && threadKey(state.current) === threadKey(m)) closeReader();   // abierto volvería a marcarse leído
+  try { await post(`/api/message/${m.id}/unseen`); } catch { toast(t("It could not be marked as unread.")); return; }
   refreshAll();
 }
 
-async function openMessage(id) {
-  if (state.selected.size) { state.selected.clear(); state.anchor = -1; wasSelecting = false; $("#app").classList.remove("selecting"); }
-  let tab = tabs.find((t) => t.id === id);
-  if (!tab) tabs.push(tab = { id, title: "…" });
-  state.sel = id; state.tab = id;
+// ---- lector: un clic reutiliza la pestaña de vista previa; doble clic o clic central la fija ---------
+const tabs = [];   // { id, title, key, pinned }
+function renderTabs() {
+  $("#tabs").hidden = !tabs.some((x) => x.pinned);
+  repaint($("#tabs"), tabs.map((tab) => {
+    const on = state.open === tab.id;
+    const d = el("div", { class: "tab" + (on ? " on" : "") + (tab.pinned ? "" : " preview") });
+    const b = el("button", { type: "button", class: "t", title: tab.title, "data-key": "t" + tab.id, ...(on && { "aria-current": "page" }) }, tab.title);
+    b.onclick = () => openMessage(tab.id);
+    b.ondblclick = () => openMessage(tab.id, true);
+    d.onauxclick = (e) => { if (e.button === 1) closeTab(tab.id); };
+    const x = iconBtn("x", t("Close tab (w)"), "x");
+    x.onclick = () => closeTab(tab.id);
+    d.append(b, x);
+    return d;
+  }));
+}
+function dropTab(id) { const i = tabs.findIndex((x) => x.id === id); if (i >= 0) tabs.splice(i, 1); return i; }
+function closeTab(id) {
+  const i = dropTab(id);
+  if (state.open !== id) return renderTabs();
+  const next = NARROW.matches ? null : tabs[i] || tabs[i - 1];
+  if (next) return openMessage(next.id);
+  state.open = 0; state.current = null;
+  $("#app").classList.remove("reading");
+  renderTabs(); renderReader(); renderList(); focusRow();
+}
+const closeReader = () => {   // sin saltar a la pestaña vecina
+  if (!state.open) return;
+  dropTab(state.open);
+  state.open = 0; state.current = null;
+  $("#app").classList.remove("reading");
+  renderTabs(); renderReader();
+};
+function stepTab(delta) {
+  if (!tabs.length) return;
+  const i = tabs.findIndex((x) => x.id === state.open);
+  openMessage(tabs[(i + delta + tabs.length) % tabs.length].id);
+}
+const focusRow = () => $("#messages .msg-main[tabindex='0']")?.focus({ preventScroll: true });
+
+async function openMessage(id, pin = false) {
+  if (state.selected.size) { state.selected.clear(); state.anchor = -1; wasSelecting = false; syncSelectionUI(); }
+  let tab = tabs.find((x) => x.id === id);
+  if (!tab) {
+    if (!pin) { const p = tabs.findIndex((x) => !x.pinned); if (p >= 0) tabs.splice(p, 1); }
+    tabs.push(tab = { id, title: "…", key: "", pinned: false });
+  }
+  if (pin) tab.pinned = true;
   $("#app").classList.add("reading");
   renderTabs();
-  let m;
-  try { m = await api(`/api/message/${id}`); }
-  catch { closeTab(id); toast("No se pudo abrir el mensaje."); return; }
-  tab.title = m.subject || "(sin asunto)"; tab.color = m.color;
+  if (state.open === id && state.current?.id === id) { renderReader(); return; }
+  state.open = id; state.current = null; state.sel = id;
+  renderList(true);
+  let m, thread;
+  try { [m, thread] = await Promise.all([api(`/api/message/${id}`), api(`/api/thread/${id}`).catch(() => [])]); }
+  catch { if (state.open === id) closeReader(); else dropTab(id); toast(t("The message could not be opened.")); return; }
+  tab.title = m.subject || t("(no subject)"); tab.key = threadKey(m);
   renderTabs();
-  if (state.tab !== id) return;   // mientras cargaba se cambió de pestaña
-  state.current = m;
-  state.selThread = m.thread_id;
-  state.selAccount = m.account_id;
-  const thread = await api(`/api/thread/${id}`).catch(() => []);
-  if (state.tab !== id) return;
-  const r = $("#reader");
-  r.replaceChildren();
-  const displayName = m.from_name || (m.from_email ? m.from_email.split("@")[0] : (m.from || "").replace(/<[^>]*>/g, "").replace(/"/g, "").trim()) || "Remitente";
+  if (state.open !== id) return;   // mientras cargaba se abrió otro
+  Object.assign(state, { current: m, thread, selThread: m.thread_id, selAccount: m.account_id, images: false });
+  renderReader();
+  if (NARROW.matches) $("#reader").focus();
+  await post(`/api/message/${id}/seen`).catch(() => {});   // sin red queda marcado en local y se envía luego
+  await Promise.all([refreshFolders(), loadList()]).catch(() => {});
+}
+
+function welcome() {
+  const box = el("div", { class: "welcome" }), b = el("button", { type: "button", class: "primary" }, t("Add account"));
+  b.onclick = () => $("#add-account").click();
+  box.append(el("h2", {}, t("Welcome to Lux Mail")), el("p", {}, t("Add an email account to start. Your password is kept in the system keyring.")), b);
+  return box;
+}
+
+function renderReader() {
+  const r = $("#reader"), m = state.current;
+  if (state.selected.size) return renderSelectionPanel();
+  if (!m) { r.replaceChildren(state.loaded && !state.accounts.length ? welcome() : el("p", { class: "empty" }, state.open ? t("Loading…") : t("Select a message"))); return; }
+  const displayName = m.from_name || (m.from || "").replace(/<[^>]*>/g, "").replace(/"/g, "").trim() || m.from_email || t("Sender");
   const head = el("header", { style: `--c:${m.color}` });
   const top = el("div", { class: "reader-top" });
-  const back = el("button", { class: "reader-back", title: "Volver a la lista", "aria-label": "Volver" }, "←");
-  back.onclick = () => { if (state.selected.size) clearSelection(); else if (state.tab) closeTab(state.tab); else showInbox(); };
-  top.append(back, el("h1", {}, m.subject || "(sin asunto)"));
-  const sender = el("div", { class: "reader-sender" });
-  const who = el("div", { class: "who" });
-  const nameLine = el("div", { class: "who-name" }, displayName);
-  if (m.account_email) nameLine.append(el("span", { class: "tag", style: `--c:${m.color}` }, m.account_email));
-  who.append(nameLine, el("div", { class: "who-email" }, `${m.from_email || m.from} · para mí`));
-  const when = m.date ? new Date(m.date * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
-  sender.append(avatarEl(displayName, m.color), who, el("span", { class: "date" }, when));
-  sender.oncontextmenu = (e) => showCtx(e, [safeItem(m.from_email)]);
-  head.append(top, sender);
+  const back = iconBtn("back", t("Back to the list"), "icon-btn reader-back");
+  back.onclick = () => closeTab(state.open);
+  top.append(back, el("h2", {}, m.subject || t("(no subject)")));
+
+  const actions = el("div", { class: "actions", role: "group", "aria-label": t("Message actions") });
+  const button = (label, ic, fn, cls = "") => { const b = el("button", { type: "button", ...(cls && { class: cls }) }); b.append(icon(ic), el("span", {}, label)); b.onclick = (e) => fn(b, e); actions.append(b); return b; };
+  const others = recipientsOf(m).filter((a) => !ownEmails().has(emailOf(a)) && emailOf(a) !== (m.from_email || "").toLowerCase());
+  if (m.role === "drafts") button(t("Edit draft"), "pen", () => editDraft(m), "primary");
+  else {
+    button(t("Reply"), "reply", () => composeFrom(m, "reply"), "primary");
+    if (others.length) button(t("Reply all"), "reply", () => composeFrom(m, "all"));
+  }
+  if (canArchive(m)) button(t("Archive"), "archive", () => moveRows([m], "archive"));
+  const del = el("button", { type: "button" }, m.role === "trash" ? t("Delete permanently") : t("Delete"));   // sin icono: deleteRows cambia su texto al confirmar
+  del.onclick = () => deleteRows([m], del);
+  actions.append(del);
+  const more = button(t("More"), "more", (_b, e) => showMenu(e, [
+    m.role !== "drafts" && [t("Forward"), () => composeFrom(m, "forward")],
+    [t("Move to…"), () => moveTo([m])],
+    spamItem(m),
+    m.role !== "drafts" && [t("Mark as unread"), () => markUnread(m)],
+    safeItem(m.from_email),
+  ]));
+  more.setAttribute("aria-haspopup", "menu"); more.setAttribute("aria-expanded", "false");
+
+  const sender = el("div", { class: "reader-sender" }), who = el("div", { class: "who" }), nameLine = el("div", { class: "who-name" }, displayName);
+  if (m.from_email && m.from_email !== displayName) nameLine.append(" ", el("span", { class: "who-email" }, `<${m.from_email}>`));
+  const line = [["To: {who}", m.to], ["Cc: {who}", m.cc], ["Bcc: {who}", m.bcc]].filter(([, v]) => v).map(([k, v]) => t(k, { who: v }));
+  const to = el("button", { type: "button", class: "who-to", "aria-expanded": "false", title: t("Show all recipients") }, line.join(" · ") || t("(no recipient)"));
+  to.onclick = () => { const open = to.getAttribute("aria-expanded") !== "true"; to.setAttribute("aria-expanded", open); to.textContent = line.join(open ? "\n" : " · ") || t("(no recipient)"); };
+  who.append(nameLine, to);
+  sender.append(avatarEl(displayName, m.color), who);
+  if (m.account_email && state.accounts.length > 1) sender.append(el("span", { class: "tag", title: m.account_email }, accountOf(m.account_id)?.name || m.account_email));
+  sender.append(el("span", { class: "date" }, fmtLong(m.date)));
+  sender.oncontextmenu = (e) => showMenu(e, [safeItem(m.from_email)]);
+  head.append(top, sender, actions);
+
   const shown = m.attachments.filter((a) => !(a.cid && (m.html_cid || "").includes("cid:" + a.cid)));   // las imágenes del cuerpo no son "adjuntos"
   if (shown.length) {
-    const att = el("div", { class: "att" }, "📎 ");
+    const att = el("div", { class: "att" });
+    att.append(icon("clip"), " ");
     shown.forEach((a, i) => {
-      const l = el("a", { href: "#", title: "Abrir" }, `${a.name} (${Math.ceil(a.size / 1024)} KB)`);
+      const l = el("a", { href: "#", title: t("Open") }, `${a.name} (${Math.ceil(a.size / 1024)} KB)`);
       l.onclick = (e) => {
         e.preventDefault();
         if (WV) AndroidBridge.openFile(`${location.origin}/api/message/${m.id}/attachment/${a.part}`, a.name);   // el shell lo abre con otra app
-        else post(`/api/message/${m.id}/open/${a.part}`).catch(() => toast("No se pudo abrir el adjunto."));
+        else post(`/api/message/${m.id}/open/${a.part}`).catch(() => toast(t("The attachment could not be opened.")));
       };
       att.append(i ? ", " : "", l);
       if (/\.ics$/i.test(a.name)) {
-        const c = el("a", { href: "#", title: "Importar el evento en Calendar" }, "📅 Añadir a Calendar");
+        const c = el("a", { href: "#", title: t("Import the event into Calendar") }, t("Add to Calendar"));
         c.onclick = async (e) => {
           e.preventDefault();
           if (WV) return AndroidBridge.openFile(`${location.origin}/api/message/${m.id}/attachment/${a.part}`, a.name);   // la app Calendar del móvil lo importa
-          try { const r = await post(`/api/message/${m.id}/calendar/${a.part}`); toast(r.imported ? `Añadido a Calendar: ${r.titles.join(", ")}` : "No había eventos que importar."); }
-          catch (err) { toast(`No se pudo añadir a Calendar (${err.message}). ¿Está en marcha el servicio y hay algún calendario?`); }
+          try { const res = await post(`/api/message/${m.id}/calendar/${a.part}`); toast(res.imported ? t("Added to Calendar: {titles}", { titles: res.titles.join(", ") }) : t("There were no events to import.")); }
+          catch (err) { toast(t("It could not be added to Calendar ({code}). Is its service running, with at least one calendar?", { code: err.message })); }
         };
         att.append(" · ", c);
       }
     });
     head.append(att);
   }
-  const actions = el("div", { class: "actions" });
-  const button = (label, fn, cls = "", act = "") => { const b = el("button", { ...(cls && { class: cls }), ...(act && { "data-act": act }) }, label); b.onclick = () => fn(b); actions.append(b); };
-  if (m.role === "drafts") {
-    button("Editar borrador", () => editDraft(m), "primary");
-  } else {
-    button("↩ Responder", () => composeFrom(m, "reply"));
-    button("↩↩ Responder a todos", () => composeFrom(m, "all"));
-    button("↪ Reenviar", () => composeFrom(m, "forward"));
-  }
-  if (m.role !== "archive" && m.role !== "drafts" && m.role !== "trash") button("Archivar", () => moveMessage(m, "archive"));
-  if (m.role === "junk") button("No es spam", () => moveMessage(m, "inbox"));
-  else if (m.role !== "drafts" && m.role !== "trash") button("Spam", () => moveMessage(m, "junk"));
-  button("Mover a…", () => openMovePicker(m.account_id, [m.folder_id], (fid) => moveMessage(m, "folder", { folder_id: fid })));
-  button(m.role === "trash" ? "Eliminar definitivamente" : "Eliminar", (b) => deleteMessage(m, b), "", "delete");
-  if (m.role !== "drafts") button("No leído", () => markUnread(m));
-  const body = el("div", { class: "reader-body" });
-  const card = el("div", { class: "reader-card" });
+  const body = el("div", { class: "reader-body" }), card = el("div", { class: "reader-card" }), out = [head];
+  if (state.thread.length > 1) out.push(threadList(state.thread, m.id));
   if (m.html) {
-    const frame = el("iframe", { sandbox: "allow-same-origin allow-scripts allow-top-navigation-by-user-activation" });   // WebKit no ejecuta los listeners de la página padre en un iframe sin allow-scripts; el correo sigue sin ejecutar nada: CSP sin script-src + htmlDoc quita <script> y on*
+    const safe = state.safe.has(domainOf(m.from_email)), images = safe || state.images || prefs.remote_images === "1";
+    if (!images && remoteImg(m.html)) {
+      const bar = el("div", { class: "images-bar" }), b = el("button", { type: "button" }, t("Show images"));
+      b.onclick = () => { state.images = true; renderReader(); };
+      bar.append(el("span", {}, t("Remote images are blocked.")), b);
+      out.push(bar);
+    }
+    const frame = el("iframe", { title: t("Message content"), sandbox: "allow-same-origin allow-scripts allow-top-navigation-by-user-activation" });   // WebKit no ejecuta los listeners de la página padre en un iframe sin allow-scripts; el correo sigue sin ejecutar nada: CSP sin script-src + htmlDoc quita <script> y on*
     frame.onload = () => {
       const d = frame.contentDocument;
-      d.addEventListener("click", openLink);
+      d.addEventListener("click", (e) => { hideCtx(); openLink(e); });
       clearLightBackgrounds(d);
-      d.addEventListener("keydown", (e) => { if (e.key === "F5") { e.preventDefault(); sync(); } });   // con el foco dentro del correo el documento principal no ve las teclas
+      // con el foco dentro del correo el documento principal no ve las teclas: se le reenvían las de la interfaz
+      d.addEventListener("keydown", (e) => { if (e.key === "F5" || (e.key === "Escape" || KEYS[e.key]) && !/^(Arrow|Enter)/.test(e.key) && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); handleKey(e, document.body); } });
     };
-    frame.srcdoc = htmlDoc(m.html, state.safe.has(domainOf(m.from_email)));
+    frame.srcdoc = htmlDoc(m.html, safe, images);
     card.append(frame);
-  } else {
-    card.append(linkify(el("pre", {}, m.text)));
-  }
+  } else card.append(linkify(el("pre", { tabindex: 0 }, m.text)));
   body.append(card);
-  r.append(head);
-  if (thread.length > 1) r.append(threadList(thread, id));
-  r.append(body, actions);
-  if (m.role !== "drafts") {
-    const quick = el("button", { class: "quick-reply", title: "Responder" });
-    quick.append(el("span", { class: "grow" }, `Responder a ${displayName}…`), el("span", { class: "send" }, "➤"));
-    quick.onclick = () => composeFrom(m, "reply");
-    r.append(quick);
-  }
-  post(`/api/message/${id}/seen`).then(refreshFolders);
-  loadList();
+  out.push(body);
+  r.replaceChildren(...out);
 }
 
 const refreshFolders = async () => { state.folders = await api("/api/folders"); renderNav(); };
-function updateSideAvatar() {
-  const a = state.accounts[0], av = $("#side-avatar");
-  if (!av) return;
-  av.textContent = initials(a ? a.name || a.email : "?");
-  if (a?.color) { av.style.background = `${a.color}2b`; av.style.color = a.color; }
-}
 async function refreshAll() {
+  const had = state.accounts.length;
   state.accounts = await api("/api/accounts");
-  updateSideAvatar();
   await refreshFolders();
   await loadList();
+  if (!state.current && Boolean(had) !== Boolean(state.accounts.length) || !state.accounts.length) renderReader();
 }
 
-let syncing = false;
+let syncing = false, lastSync = null;
+function showSyncError(msg) {
+  const box = $("#sync-error"), span = box.querySelector("span");
+  if (span.textContent !== msg) span.textContent = msg;   // sin cambios no se vuelve a anunciar
+  box.hidden = !msg;
+}
 async function sync() {
   if (syncing) return;
-  if (!state.accounts.length) { await refreshAll(); if (!state.accounts.length) return; }
+  if (!state.accounts.length) { await refreshAll().catch(() => {}); if (!state.accounts.length) return; }
   syncing = true;
-  $("#sync").disabled = true;
-  try { await post("/api/sync"); } catch (e) { console.error("sync", e); }
+  $("#sync").disabled = true; $("#sync").classList.add("busy");
+  try {
+    const res = await post("/api/sync");
+    if (!res.busy) {
+      if (!res.errors.length) lastSync = new Date();
+      showSyncError(res.errors.map((e) => t("{account} could not sync: {message}", e)).join(" · "));
+    }
+  } catch { showSyncError(t("Mail could not sync.")); }
   syncing = false;
-  $("#sync").disabled = false;
-  refreshAll();
+  $("#sync").disabled = false; $("#sync").classList.remove("busy");
+  await refreshAll().catch(() => {});
 }
+$("#sync-error button").onclick = sync;
 
 // Tirar de la lista hacia abajo estando arriba del todo: sincroniza.
 {
@@ -521,6 +709,7 @@ async function sync() {
 // "Nombre <a@x>, b@y" -> ["Nombre <a@x>", "b@y"] (la coma dentro de comillas no separa).
 const splitAddrs = (s) => (s || "").match(/(?:[^,"]|"[^"]*")+/g)?.map((x) => x.trim()).filter(Boolean) ?? [];
 const emailOf = (a) => (a.match(/<([^>]+)>/)?.[1] ?? a).trim().toLowerCase();
+const recipientsOf = (m) => [...splitAddrs(m.to), ...splitAddrs(m.cc)];
 const ownEmails = () => new Set(state.accounts.map((a) => a.email.toLowerCase()));
 const plainText = (m) => m.text || (m.html ? new DOMParser().parseFromString(m.html, "text/html").body.textContent : "");
 
@@ -531,7 +720,7 @@ function setComposeAccount(id) {
   $("#compose-dialog").style.setProperty("--c", acc.color);
   const orig = $("#compose-form").dataset.origAccount;
   $("#compose-note").textContent = orig && Number(orig) !== acc.id
-    ? `Respondes desde ${acc.email}, que no es la cuenta que recibió el mensaje.` : "";
+    ? t("You are replying from {email}, which is not the account that received the message.", { email: acc.email }) : "";
 }
 
 let autosaveFailed = false;  // un segundo fallo seguido deja cerrar: no se atrapa al usuario
@@ -604,35 +793,63 @@ function setMode(on, content = null) {
   ed.hidden = !on;
   $("#rich-toolbar").hidden = !on;
   $("#link-row").hidden = true;
-  $("#compose-mode").textContent = on ? "Aa Texto plano" : "Aa Enriquecido";
+  $("#compose-mode").textContent = "Aa " + (on ? t("Plain text") : t("Rich text"));
 }
 
-let toastTimer;
-function toast(msg, ms = 6000) {
-  const t = $("#toast");
-  t.textContent = msg;
-  t.hidden = false;
+let toastTimer, toastAction = null;
+const hideToast = () => { clearTimeout(toastTimer); toastAction = null; $("#toast").classList.remove("show"); };
+function toast(msg, ms = 6000, action = null) {
+  const b = $("#toast-action");
+  toastAction = action?.fn || null;
+  $("#toast-text").textContent = msg;
+  b.hidden = !action;
+  if (action) { b.textContent = action.label; b.onclick = () => { hideToast(); action.fn(); }; }
+  $("#toast").classList.add("show");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+  toastTimer = setTimeout(hideToast, ms);
 }
-const HINT = "Ctrl+1…9 cuenta · Ctrl+S guarda · Ctrl+Intro envía";
+const showHint = (msg = t("Ctrl+1…9 account · Ctrl+S saves · Ctrl+Enter sends")) => { $("#compose-hint").textContent = msg; };
 function flashHint(msg) {
-  $("#compose-hint").textContent = msg;
-  setTimeout(() => { $("#compose-hint").textContent = HINT; }, 3000);
+  showHint(msg);
+  setTimeout(() => showHint(), 3000);
 }
 
 // Guarda (o reemplaza) el borrador en el servidor; el Message-ID de la última versión se recuerda
 // para retirarla en el siguiente guardado, al enviar o al descartar.
 async function saveDraft() {
-  const f = $("#compose-form");
-  const res = await post("/api/draft", { ...fields(), replaces: f.dataset.draftId || "" });
+  const f = $("#compose-form"), gen = composeGen, sent = fields();
+  const res = await post("/api/draft", { ...sent, replaces: f.dataset.draftId || "" });
+  if (gen !== composeGen) return res;   // ya es otro mensaje
   f.dataset.draftId = res.message_id;
-  composeSnapshot = snapshot();
+  composeSnapshot = JSON.stringify(sent);
   return res;
 }
 
-function openCompose({ account, to = [], cc = [], bcc = [], subject = "", body = "", html = "", inReplyTo = "", references = "", origAccount = "", draftId = "", note = "" }) {
-  if (!state.accounts.length) { $("#account-dialog").showModal(); return; }
+// Solo hay un mensaje en redacción: antes de empezar otro se guarda como borrador el que haya. Devuelve false si no se pudo
+// (o si se está enviando): el actual se queda en pantalla y no se pierde.
+let composeGen = 0;          // cambia con cada mensaje: lo que llegue tarde (subidas, guardados) no cae en el siguiente
+let composeClosing = null;   // guardado en curso al cerrar
+async function parkCompose() {
+  await composeClosing;
+  const dlg = $("#compose-dialog");
+  if (!dlg.open) return true;
+  minimize(false);
+  if ($("#compose-send").disabled) { toast(t("Wait until the current message is sent.")); return false; }
+  if (!hasContent() || snapshot() === composeSnapshot) return true;
+  try { await saveDraft(); toast(t("Draft saved")); return true; }
+  catch { $("#compose-error").textContent = t("The draft could not be saved; it is still here. Discard it or try again."); return false; }
+}
+function minimize(on) {
+  $("#compose-dialog").classList.toggle("min", on);
+  $("#compose-min").setAttribute("aria-expanded", !on);
+}
+
+async function openCompose({ account, to = [], cc = [], bcc = [], subject = "", body = "", html = "", inReplyTo = "", references = "", origAccount = "", draftId = "", note = "", title = t("New message") }) {
+  if (!state.accounts.length) { $("#account-dialog").showModal(); return false; }
+  if (!(await parkCompose())) return false;
+  composeGen++;
+  minimize(false);
+  $("#compose-title").textContent = title;
   const f = $("#compose-form");
   f.reset();
   f.dataset.origAccount = origAccount;
@@ -655,20 +872,25 @@ function openCompose({ account, to = [], cc = [], bcc = [], subject = "", body =
   composeDone = false;
   autosaveFailed = false;
   composeSnapshot = snapshot();
-  $("#compose-dialog").showModal();
+  showHint();
+  if (!$("#compose-dialog").open) $("#compose-dialog").show();
   if (!to.length) f.to.focus();
   else if (rich) $("#compose-rich").focus();
   else { f.body.focus(); f.body.setSelectionRange(0, 0); }
+  return true;
 }
 
 // Trae al formulario de redacción los adjuntos de un mensaje guardado (borrador, reenvío).
 async function restoreAttachments(m) {
   if (!m.attachments.length) return;
+  const gen = composeGen;
   try {
-    attachments = await post(`/api/message/${m.id}/attachments`);
+    const got = await post(`/api/message/${m.id}/attachments`);
+    if (gen !== composeGen) return;
+    attachments = got;
     renderFiles();
     composeSnapshot = snapshot();   // no cuenta como un cambio del usuario
-  } catch { $("#compose-error").textContent = "No se pudieron recuperar los adjuntos del mensaje original."; }
+  } catch { if (gen === composeGen) $("#compose-error").textContent = t("The attachments of the original message could not be recovered."); }
 }
 
 async function editDraft(m) {
@@ -676,42 +898,43 @@ async function editDraft(m) {
   let restored = [];
   if (m.attachments.length) {
     try { restored = await post(`/api/message/${m.id}/attachments`); }
-    catch { toast("No se pudieron recuperar los adjuntos del borrador."); }
+    catch { toast(t("The attachments of the draft could not be recovered.")); }
   }
   const byCid = Object.fromEntries(restored.filter((r) => r.cid).map((r) => [r.cid, r]));
   const html = (m.html_cid || m.html || "").replace(/<img\b[^>]*?\bsrc=["']cid:([^"']+)["'][^>]*>/gi, (_all, cid) => {
     const r = byCid[cid];
     return r ? `<img data-upload="${r.id}" src="/outbox/${r.id}/${encodeURIComponent(r.name)}" alt="${escapeAttr(r.name)}">` : "";
   });
-  openCompose({
-    account: m.account_id, to: splitAddrs(m.to), cc: splitAddrs(m.cc), bcc: splitAddrs(m.bcc), subject: m.subject, body: plainText(m), html,
+  const ok = await openCompose({
+    title: t("Draft"), account: m.account_id, to: splitAddrs(m.to), cc: splitAddrs(m.cc), bcc: splitAddrs(m.bcc), subject: m.subject, body: plainText(m), html,
     inReplyTo: m.in_reply_to, references: m.references, draftId: m.message_id,
   });
+  if (!ok) return;
   // Lo que no es una imagen del cuerpo vuelve como adjunto normal.
   attachments = restored.filter((r) => !(r.cid && html.includes(`data-upload="${r.id}"`)));
   renderFiles();
   composeSnapshot = snapshot();
 }
 
-function composeFrom(m, mode) {
+async function composeFrom(m, mode) {
   const own = ownEmails();
   const others = (list) => splitAddrs(list).filter((a) => !own.has(emailOf(a)));
   // La cuenta que recibió el mensaje: la que aparece en Para/Cc; si no, la carpeta donde estaba.
   const recipients = [...splitAddrs(m.to), ...splitAddrs(m.cc)].map(emailOf);
   const receiver = state.accounts.find((a) => recipients.includes(a.email.toLowerCase()))?.id ?? m.account_id;
-  const when = new Date(m.date * 1000).toLocaleString();
+  const when = new Date(m.date * 1000).toLocaleString(lang);
   const quoted = plainText(m).replace(/\r?\n/g, "\n").trimEnd().split("\n").map((l) => "> " + l).join("\n");
   const re = (p) => (new RegExp(`^${p}:`, "i").test(m.subject) ? m.subject : `${p}: ${m.subject}`);
   if (mode === "forward") {
-    openCompose({ account: receiver, subject: re("Fwd"), body: `\n\n---------- Mensaje reenviado ----------\nDe: ${m.from}\nFecha: ${when}\nAsunto: ${m.subject}\nPara: ${m.to}\n\n${plainText(m)}` });
-    return restoreAttachments(m);
+    const ok = await openCompose({ title: t("Forward"), account: receiver, subject: re("Fwd"), body: `\n\n---------- ${t("Forwarded message")} ----------\n${t("From")}: ${m.from}\n${t("Date")}: ${when}\n${t("Subject")}: ${m.subject}\n${t("To")}: ${m.to}\n\n${plainText(m)}` });
+    return ok && restoreAttachments(m);
   }
-  openCompose({
-    account: receiver, origAccount: receiver,
+  return openCompose({
+    title: mode === "all" ? t("Reply all") : t("Reply"), account: receiver, origAccount: receiver,
     to: mode === "all" ? [m.from, ...others(m.to)] : [m.from],
     cc: mode === "all" ? others(m.cc) : [],
     subject: re("Re"),
-    body: `\n\nEl ${when}, ${m.from} escribió:\n${quoted}\n`,
+    body: `\n\n${t("On {when}, {from} wrote:", { when, from: m.from })}\n${quoted}\n`,
     inReplyTo: m.message_id,
     references: `${m.references} ${m.message_id}`.trim(),
   });
@@ -724,34 +947,35 @@ function renderFiles() {
   const box = $("#compose-filelist");
   box.replaceChildren();
   attachments.forEach((file, i) => {
-    const chip = el("span", {}, `${file.name} (${Math.ceil(file.size / 1024)} KB) `);
-    const x = el("a", { href: "#" }, "✕");
-    x.onclick = (e) => { e.preventDefault(); attachments.splice(i, 1); renderFiles(); };
+    const chip = el("span", { class: "chip" }, `${file.name} (${Math.ceil(file.size / 1024)} KB)`);
+    const x = iconBtn("x", t("Remove {name}", { name: file.name }));
+    x.onclick = () => { attachments.splice(i, 1); renderFiles(); };
     chip.append(x);
     box.append(chip);
   });
 }
 $("#compose-attach").onclick = () => $("#compose-files").click();
 $("#compose-files").onchange = async (e) => {
-  const picked = [...e.target.files];
+  const picked = [...e.target.files], gen = composeGen;
   e.target.value = "";
   $("#compose-error").textContent = "";
   for (const file of picked) {
-    if (file.size > MAX_ATTACH) { $("#compose-error").textContent = `${file.name} supera los 15 MB.`; continue; }
+    if (file.size > MAX_ATTACH) { $("#compose-error").textContent = t("{name} is larger than 15 MB.", { name: file.name }); continue; }
     try {
       const fd = new FormData();
       fd.append("file", file, file.name);
       const up = await api("/api/upload", { method: "POST", body: fd });
+      if (gen !== composeGen) return;
       attachments.push({ id: up.id, name: up.name, size: up.size });
-    } catch { $("#compose-error").textContent = `No se pudo subir ${file.name}.`; }
+    } catch { $("#compose-error").textContent = t("{name} could not be uploaded.", { name: file.name }); }
     renderFiles();
   }
 };
 
 // autocompletado de destinatarios: completa el último tramo tras la coma
-const ac = el("ul", { class: "ac", hidden: "" });
+const ac = el("ul", { class: "ac", id: "ac", role: "listbox", hidden: "" });
 let acItems = [], acIdx = 0, acInput = null;
-const acClose = () => { ac.hidden = true; acItems = []; };
+const acClose = () => { ac.hidden = true; acItems = []; acInput?.setAttribute("aria-expanded", "false"); acInput?.removeAttribute("aria-activedescendant"); };
 function acPick(c) {
   const parts = acInput.value.split(",");
   parts[parts.length - 1] = " " + (c.name ? `${c.name} <${c.email}>` : c.email);
@@ -761,15 +985,18 @@ function acPick(c) {
 }
 function acRender() {
   ac.replaceChildren(...acItems.map((c, i) => {
-    const li = el("li", { class: i === acIdx ? "on" : "" }, c.name || c.email);
+    const li = el("li", { class: i === acIdx ? "on" : "", role: "option", id: "ac" + i, "aria-selected": i === acIdx }, c.name || c.email);
     if (c.name) li.append(el("small", {}, c.email));
     li.onmousedown = (e) => { e.preventDefault(); acPick(c); };
     return li;
   }));
   ac.hidden = !acItems.length;
+  acInput.setAttribute("aria-expanded", !ac.hidden);
+  if (ac.hidden) acInput.removeAttribute("aria-activedescendant"); else acInput.setAttribute("aria-activedescendant", "ac" + acIdx);
 }
 ["to", "cc", "bcc"].forEach((name) => {
   const input = $("#compose-form")[name];
+  for (const [k, v] of Object.entries({ role: "combobox", "aria-autocomplete": "list", "aria-controls": "ac", "aria-expanded": "false" })) input.setAttribute(k, v);
   input.addEventListener("input", async () => {
     acInput = input;
     const q = input.value.split(",").pop().trim();
@@ -788,33 +1015,38 @@ function acRender() {
   input.addEventListener("blur", acClose);
 });
 
-$("#new-mail").onclick = () => openCompose({});
+$("#new-mail").onclick = $("#new-mail-narrow").onclick = () => { drawer(false); openCompose({}); };
+$("#compose-min").onclick = () => minimize(!$("#compose-dialog").classList.contains("min"));
+$("#compose-close").onclick = () => $("#compose-dialog").close();
 $("#compose-from").onchange = (e) => setComposeAccount(e.target.value);
 $("#compose-cancel").onclick = async () => {   // Descartar: borra también la versión guardada
   const f = $("#compose-form");
   composeDone = true;
   $("#compose-dialog").close();
   if (f.dataset.draftId) {
-    try { await post("/api/draft/discard", { account: f.account.value, message_id: f.dataset.draftId }); } catch { toast("No se pudo borrar el borrador del servidor."); }
+    try { await post("/api/draft/discard", { account: f.account.value, message_id: f.dataset.draftId }); } catch { toast(t("The draft could not be deleted from the server.")); }
     sync();
   }
 };
 $("#compose-save").onclick = async () => {
-  try { await saveDraft(); flashHint("Borrador guardado " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })); sync(); }
-  catch { $("#compose-error").textContent = "No se pudo guardar el borrador. ¿La cuenta tiene carpeta de Borradores?"; }
+  try { await saveDraft(); flashHint(t("Draft saved") + " " + new Date().toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" })); sync(); }
+  catch { $("#compose-error").textContent = t("The draft could not be saved. Does the account have a Drafts folder?"); }
 };
 // Cerrar con Esc (o de cualquier otra forma que no sea enviar/descartar) guarda el borrador si hay algo que perder.
-$("#compose-dialog").addEventListener("close", async () => {
+$("#compose-dialog").addEventListener("close", () => {
   if (composeDone || !hasContent() || snapshot() === composeSnapshot) return;
-  try { await saveDraft(); toast("Borrador guardado"); sync(); }
-  catch {
-    if (autosaveFailed) { autosaveFailed = false; toast("No se pudo guardar el borrador; se cerró sin guardar.", 10000); return; }
-    autosaveFailed = true;   // la primera vez no se pierde nada: se reabre con el contenido intacto
-    $("#compose-error").textContent = "No se pudo guardar el borrador; sigue aquí. Descártalo o inténtalo de nuevo.";
-    $("#compose-dialog").showModal();
-  }
+  composeClosing = (async () => {
+    try { await saveDraft(); toast(t("Draft saved")); sync(); }
+    catch {
+      if (autosaveFailed) { autosaveFailed = false; toast(t("The draft could not be saved; it was closed without saving."), 10000); return; }
+      autosaveFailed = true;   // la primera vez no se pierde nada: se reabre con el contenido intacto
+      $("#compose-error").textContent = t("The draft could not be saved; it is still here. Discard it or try again.");
+      $("#compose-dialog").show();
+    }
+  })();
 });
 $("#compose-dialog").addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); $("#compose-dialog").close(); focusRow(); return; }   // sin ser modal, Esc no lo cierra solo
   if (!e.ctrlKey) return;
   if (e.key === "s") { e.preventDefault(); $("#compose-save").click(); }
   else if (/^[1-9]$/.test(e.key) && state.accounts[Number(e.key) - 1]) {
@@ -828,17 +1060,17 @@ $("#compose-dialog").addEventListener("keydown", (e) => {
 $("#compose-form").onsubmit = async (e) => {
   e.preventDefault();
   const f = e.target, send = $("#compose-send");
-  if (!splitAddrs(f.to.value + "," + f.cc.value + "," + f.bcc.value).length) { $("#compose-error").textContent = "Falta algún destinatario."; return; }
+  if (!splitAddrs(f.to.value + "," + f.cc.value + "," + f.bcc.value).length) { $("#compose-error").textContent = t("Add at least one recipient."); return; }
   send.disabled = true;
   $("#compose-error").textContent = "";
   try {
     const res = await post("/api/send", { ...fields(), draft: f.dataset.draftId || "" });
     composeDone = true;
     $("#compose-dialog").close();
-    if (res.warning) toast(res.warning, 12000);
+    toast(res.warning || t("Message sent"), res.warning ? 12000 : 4000);
     sync();
   } catch (err) {
-    $("#compose-error").textContent = "No se pudo enviar el mensaje. Revisa la cuenta y la conexión.";
+    $("#compose-error").textContent = t("The message could not be sent. Check the account and your connection.");
   }
   send.disabled = false;
 };
@@ -847,9 +1079,10 @@ $("#sync").onclick = sync;
 let searchTimer;
 $("#search").oninput = (e) => {   // sin consulta por cada tecla
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { state.q = e.target.value; loadList(); }, 200);
+  searchTimer = setTimeout(() => { state.q = e.target.value; state.limit = PAGE; loadList(); }, 200);
 };
-$("#add-account").onclick = () => { $("#account-test").replaceChildren(); $("#account-error").textContent = ""; $("#account-dialog").showModal(); };
+document.querySelectorAll("#search-scope button").forEach((b) => { b.onclick = () => { state.scope = b.dataset.scope; state.limit = PAGE; loadList(); }; });
+$("#add-account").onclick = () => { drawer(false); $("#account-test").replaceChildren(); $("#account-error").textContent = ""; $("#account-dialog").showModal(); };
 // Servidores habituales: al escribir el correo se sugieren los campos que estén vacíos (siempre editables).
 const PROVIDERS = {
   "outlook.com": ["outlook.office365.com", "smtp-mail.outlook.com"], "hotmail.com": ["outlook.office365.com", "smtp-mail.outlook.com"],
@@ -870,14 +1103,14 @@ $("#account-try").onclick = async () => {
   const f = $("#account-form"), out = $("#account-test");
   $("#account-error").textContent = "";
   out.replaceChildren();
-  if (!f.email.value || !f.password.value || !f.imap_host.value || !f.smtp_host.value) { $("#account-error").textContent = "Rellena correo, contraseña y servidores para probar."; return; }
+  if (!f.email.value || !f.password.value || !f.imap_host.value || !f.smtp_host.value) { $("#account-error").textContent = t("Fill in email, password and servers to test."); return; }
   const b = $("#account-try");
-  b.disabled = true; b.textContent = "Probando…";
+  b.disabled = true; b.textContent = t("Testing…");
   try {
     const r = await post("/api/accounts/test", Object.fromEntries(new FormData(f)));
-    [["Recibir (IMAP)", r.imap], ["Enviar (SMTP)", r.smtp]].forEach(([label, x]) => out.append(el("li", { class: x.ok ? "ok" : "bad" }, `${label}: ${x.message}`)));
-  } catch { $("#account-error").textContent = "No se pudo hacer la prueba."; }
-  b.disabled = false; b.textContent = "Probar conexión";
+    [[t("Receive (IMAP)"), r.imap], [t("Send (SMTP)"), r.smtp]].forEach(([label, x]) => out.append(el("li", { class: x.ok ? "ok" : "bad" }, `${label}: ${x.message}`)));
+  } catch { $("#account-error").textContent = t("The test could not be run."); }
+  b.disabled = false; b.textContent = t("Test connection");
 };
 $("#account-cancel").onclick = () => $("#account-dialog").close();
 $("#account-form").onsubmit = async (e) => {
@@ -889,7 +1122,7 @@ $("#account-form").onsubmit = async (e) => {
     await refreshAll();
     sync();
   } catch (err) {
-    $("#account-error").textContent = "No se pudo guardar la cuenta (¿está instalado secret-tool?)";
+    $("#account-error").textContent = t("The account could not be saved (is secret-tool installed?)");
   }
 };
 
@@ -912,24 +1145,25 @@ function applyLink() {
   ed.focus();
   if (savedRange) { const sel = getSelection(); sel.removeAllRanges(); sel.addRange(savedRange); }
   if (safeUrl(url) && url.length > 8) document.execCommand("createLink", false, url);
-  else $("#compose-error").textContent = "El enlace debe empezar por http://, https:// o mailto:";
+  else $("#compose-error").textContent = t("The link must start with http://, https:// or mailto:");
 }
 $("#link-ok").onclick = applyLink;
 $("#link-url").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); applyLink(); } });
 $("#rich-image").onclick = () => $("#rich-image-file").click();
 $("#rich-image-file").onchange = async (e) => {
-  const file = e.target.files[0];
+  const file = e.target.files[0], gen = composeGen;
   e.target.value = "";
   if (!file) return;
-  if (file.size > MAX_ATTACH) { $("#compose-error").textContent = `${file.name} supera los 15 MB.`; return; }
+  if (file.size > MAX_ATTACH) { $("#compose-error").textContent = t("{name} is larger than 15 MB.", { name: file.name }); return; }
   try {
     const fd = new FormData();
     fd.append("file", file, file.name);
     const up = await api("/api/upload", { method: "POST", body: fd });
+    if (gen !== composeGen) return;
     const ed = $("#compose-rich");
     ed.focus();
     document.execCommand("insertHTML", false, `<img data-upload="${up.id}" src="/outbox/${up.id}/${encodeURIComponent(up.name)}" alt="${escapeAttr(up.name)}">`);
-  } catch { $("#compose-error").textContent = `No se pudo subir ${file.name}.`; }
+  } catch { $("#compose-error").textContent = t("{name} could not be uploaded.", { name: file.name }); }
 };
 // Se pega siempre como texto plano: lo que venga de una web o de un documento no mete estilos ni etiquetas ajenas.
 $("#compose-rich").addEventListener("paste", (e) => {
@@ -944,15 +1178,15 @@ function openFolderDialog(account, folder) {
   const f = $("#folder-form");
   f.reset();
   f.name.value = folder ? folder.path : "";
-  $("#folder-title").textContent = folder ? "Renombrar carpeta" : "Nueva carpeta";
+  $("#folder-title").textContent = folder ? t("Rename folder") : t("New folder");
   $("#folder-error").textContent = "";
   const del = $("#folder-delete");
   del.hidden = !folder;
-  del.dataset.sure = ""; del.textContent = "Eliminar carpeta";
+  del.dataset.sure = ""; del.textContent = t("Delete folder");
   $("#folder-dialog").showModal();
   f.name.select();
 }
-const FOLDER_ERRORS = { 400: "Nombre no válido: sin «/» ni «\\», y no vacío.", 409: "Ya existe una carpeta con ese nombre." };
+const FOLDER_ERRORS = { 400: "Invalid name: it cannot be empty or contain / or \\.", 409: "A folder with that name already exists." };
 $("#folder-cancel").onclick = () => $("#folder-dialog").close();
 $("#folder-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -960,7 +1194,7 @@ $("#folder-form").onsubmit = async (e) => {
   try {
     if (folder) await post(`/api/folders/${folder.id}/rename`, { name });
     else await post("/api/folders", { account, name });
-  } catch (err) { $("#folder-error").textContent = FOLDER_ERRORS[err.message] || "No se pudo guardar. Revisa la conexión."; return; }
+  } catch (err) { $("#folder-error").textContent = t(FOLDER_ERRORS[err.message] || "It could not be saved. Check your connection."); return; }
   $("#folder-dialog").close();
   await refreshAll();
   sync();
@@ -968,16 +1202,16 @@ $("#folder-form").onsubmit = async (e) => {
 $("#folder-delete").onclick = async (e) => {
   const b = e.target;
   if (b.dataset.sure !== "1") {   // IMAP borra también los mensajes de la carpeta: pide confirmar
-    b.dataset.sure = "1"; b.textContent = "¿Seguro? Borra sus mensajes";
+    b.dataset.sure = "1"; b.textContent = t("Sure? It deletes its messages");
     clearTimeout(folderTimer);
-    folderTimer = setTimeout(() => { b.dataset.sure = ""; b.textContent = "Eliminar carpeta"; }, 4000);
+    folderTimer = setTimeout(() => { b.dataset.sure = ""; b.textContent = t("Delete folder"); }, 4000);
     return;
   }
   const { folder } = folderTarget;
   try { await post(`/api/folders/${folder.id}/delete`); }
-  catch { $("#folder-error").textContent = "No se pudo eliminar. Revisa la conexión."; return; }
+  catch { $("#folder-error").textContent = t("It could not be deleted. Check your connection."); return; }
   $("#folder-dialog").close();
-  if (state.folder === folder.id) { state.folder = 0; state.role = "inbox"; closeReader(); }
+  if (state.folder === folder.id) { closeReader(); state.folder = 0; state.role = "inbox"; }
   await refreshAll();
 };
 
@@ -993,23 +1227,26 @@ function openSettings(acc) {
   $("#settings-title").textContent = acc.email;
   $("#settings-error").textContent = "";
   const del = $("#settings-delete");
-  del.dataset.sure = ""; del.textContent = "Quitar cuenta";
+  del.dataset.sure = ""; del.textContent = t("Remove account");
   $("#settings-dialog").showModal();
 }
 $("#settings-cancel").onclick = () => $("#settings-dialog").close();
 $("#settings-delete").onclick = async (e) => {
   const b = e.target;
   if (b.dataset.sure !== "1") {   // quitar la cuenta borra su correo local: pide confirmar
-    b.dataset.sure = "1"; b.textContent = "¿Seguro? Borra su correo local";
+    b.dataset.sure = "1"; b.textContent = t("Sure? It deletes its local mail");
     clearTimeout(removeTimer);
-    removeTimer = setTimeout(() => { b.dataset.sure = ""; b.textContent = "Quitar cuenta"; }, 4000);
+    removeTimer = setTimeout(() => { b.dataset.sure = ""; b.textContent = t("Remove account"); }, 4000);
     return;
   }
   try { await post(`/api/accounts/${settingsAccount.id}/delete`); }
-  catch { $("#settings-error").textContent = "No se pudo quitar la cuenta."; return; }
+  catch { $("#settings-error").textContent = t("The account could not be removed."); return; }
   $("#settings-dialog").close();
   if (state.account === settingsAccount.id) state.account = 0;
-  tabs.length = 0; showInbox();
+  flushMove();
+  tabs.length = 0; state.open = 0; state.current = null; $("#app").classList.remove("reading");
+  renderTabs(); renderReader();
+  if (!state.role) { state.folder = 0; state.role = "inbox"; }
   refreshAll();
 };
 $("#settings-form").onsubmit = async (e) => {
@@ -1017,34 +1254,61 @@ $("#settings-form").onsubmit = async (e) => {
   const f = e.target;
   try {
     await post(`/api/accounts/${settingsAccount.id}/update`, { name: f.name.value, color: f.color.value, signature: f.signature.value, password: f.password.value });
-  } catch { $("#settings-error").textContent = "No se pudo guardar (¿está instalado secret-tool?)."; return; }
+  } catch { $("#settings-error").textContent = t("It could not be saved (is secret-tool installed?)."); return; }
   $("#settings-dialog").close();
   refreshAll();
 };
 
-// ---- configuración general: modo cristal ---------------------------------------
-const glassOn = () => document.documentElement.classList.contains("glass");
-// Diseño: se guarda en la base de datos (/api/pref). localStorage solo copia "glass" para que el
-// script de index.html lo aplique antes del primer pintado.
-const prefs = { glass: glassOn() ? "1" : "0",   // sin fila en la base de datos se conserva lo que había en localStorage
-  glass_blur: "0", glass_opacity: "50", glass_blur_strength: "10" };   // 10: el valor por defecto de KWin
-const setPref = (k, v) => { prefs[k] = v; post("/api/pref", { key: k, value: v }).catch((err) => console.error("pref", err)); };
+// ---- configuración general ---------------------------------------------------
+// Se guarda en la base de datos (/api/pref). localStorage solo lleva una copia para que el script de index.html
+// la aplique antes del primer pintado.
+const GLASS_MIN = 75;   // por debajo, el texto deja de leerse sobre un fondo claro
+const prefs = { lang: "en", theme: "dark", text_size: "14", sidebar: "auto", remote_images: "1",
+  glass: "0", glass_blur: "0", glass_opacity: "80", glass_blur_strength: "10" };   // 10: el valor por defecto de KWin
+try { for (const [k, v] of Object.entries(JSON.parse(localStorage.getItem("mailPrefs") || "{}"))) if (k in prefs) prefs[k] = String(v); } catch {}
+const setPref = (k, v) => { prefs[k] = v; return post("/api/pref", { key: k, value: v }).catch((err) => console.error("pref", err)); };
 // El desenfoque del escritorio lo hace KWin: se pide a la ventana nativa (sin ventana, el endpoint no hace nada).
 const syncBlur = () => post("/api/window/blur", { on: prefs.glass === "1" && prefs.glass_blur === "1" ? "1" : "" }).catch(() => {});
+const MEDIUM = matchMedia("(max-width:1099px)");   // sin elección del usuario, la barra lateral se pliega a iconos
+const isRail = () => prefs.sidebar === "rail" || (prefs.sidebar === "auto" && MEDIUM.matches);
+MEDIUM.addEventListener("change", () => applyDesign());
 function applyDesign() {
-  document.documentElement.classList.toggle("glass", prefs.glass === "1");
-  document.documentElement.classList.toggle("blur", prefs.glass_blur === "1");
-  document.documentElement.style.setProperty("--glass-a", String(Number(prefs.glass_opacity) / 100));
-  try { localStorage.setItem("mailGlass", prefs.glass); } catch {}
+  const d = document.documentElement;
+  d.classList.toggle("glass", prefs.glass === "1");
+  d.classList.toggle("blur", prefs.glass_blur === "1");
+  d.classList.toggle("rail", isRail());
+  d.dataset.theme = isLight() ? "light" : "dark";
+  d.style.fontSize = prefs.text_size + "px";
+  d.style.setProperty("--glass-a", String(Math.max(GLASS_MIN, Number(prefs.glass_opacity)) / 100));
+  const label = isRail() ? t("Expand sidebar") : t("Collapse sidebar");
+  $("#rail-btn").title = label; $("#rail-btn").setAttribute("aria-label", label);
+  try { localStorage.setItem("mailPrefs", JSON.stringify(prefs)); } catch {}
   syncBlur();
 }
+// Cambia el idioma de todo lo que hay en pantalla (también lo que se esté redactando, sin tocar su contenido).
+function applyLang() {
+  setLang(prefs.lang);
+  renderNav(); renderTabs(); renderList(); renderReader(); showHint();
+  $("#compose-mode").textContent = "Aa " + (rich ? t("Plain text") : t("Rich text"));
+}
 $("#app-settings").onclick = () => {
+  drawer(false);
+  $("#pref-lang").value = prefs.lang;
+  $("#pref-theme").value = prefs.theme;
+  $("#pref-text").value = prefs.text_size;
+  $("#pref-images").checked = prefs.remote_images === "1";
   $("#glass-toggle").checked = prefs.glass === "1";
   $("#glass-blur").checked = prefs.glass_blur === "1";
   $("#glass-opacity").value = prefs.glass_opacity;
   $("#glass-blur-strength").value = prefs.glass_blur_strength;
   $("#app-settings-dialog").showModal();
 };
+$("#pref-lang").onchange = async (e) => { const saved = setPref("lang", e.target.value); applyLang(); applyDesign(); await saved; post("/api/setup-window").catch(() => {}); };   // el menú nativo también cambia
+$("#pref-theme").onchange = (e) => { setPref("theme", e.target.value); applyDesign(); renderReader(); };
+$("#pref-text").onchange = (e) => { setPref("text_size", e.target.value); applyDesign(); renderReader(); };
+$("#pref-images").onchange = (e) => { setPref("remote_images", e.target.checked ? "1" : "0"); renderReader(); };
+$("#rail-btn").onclick = () => { setPref("sidebar", isRail() ? "full" : "rail"); applyDesign(); };
+matchMedia("(prefers-color-scheme:light)").addEventListener("change", () => { if (prefs.theme === "system") { applyDesign(); renderReader(); } });
 $("#glass-toggle").onchange = (e) => { setPref("glass", e.target.checked ? "1" : "0"); applyDesign(); };
 $("#glass-blur").onchange = (e) => { setPref("glass_blur", e.target.checked ? "1" : "0"); applyDesign(); };
 // Se aplica al soltar el deslizador: cada cambio reescribe kwinrc y recarga el efecto en KWin.
@@ -1056,22 +1320,25 @@ $("#glass-opacity").onchange = (e) => setPref("glass_opacity", e.target.value);
 $("#glass-opacity").oninput = (e) => { prefs.glass_opacity = e.target.value; applyDesign(); };
 api("/api/prefs").then((rows) => {
   for (const r of rows) if (r.key in prefs) prefs[r.key] = r.value;
-  applyDesign();
+  applyLang(); applyDesign();
 }).catch(() => {});
 
 // ---- divisor arrastrable entre la lista y el lector ---------------------------
 {
   const panes = $("#panes"), list = $("#list"), split = $("#splitter");
   const WIDTH_KEY = "mailListWidth", MIN = 240, READER_MIN = 300, HANDLE = 12;
+  const describe = () => { split.setAttribute("aria-valuemin", MIN); split.setAttribute("aria-valuemax", Math.max(MIN, panes.clientWidth - READER_MIN - HANDLE)); split.setAttribute("aria-valuenow", Math.round(list.getBoundingClientRect().width)); };
   const isDesktop = () => matchMedia("(min-width:821px)").matches;
   const setListWidth = (w, save = true) => {
     if (!isDesktop()) return;
     const max = Math.max(MIN, panes.clientWidth - READER_MIN - HANDLE);
     const width = Math.round(Math.max(MIN, Math.min(w, max)));
     panes.style.setProperty("--list-w", width + "px");
+    describe();
     if (save) { try { localStorage.setItem(WIDTH_KEY, String(width)); } catch {} }
   };
   try { const saved = Number(localStorage.getItem(WIDTH_KEY)); if (saved) setListWidth(saved, false); } catch {}
+  describe();
   split.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || !isDesktop()) return;
     e.preventDefault();
@@ -1093,7 +1360,7 @@ api("/api/prefs").then((rows) => {
   split.addEventListener("dblclick", () => setListWidth(380));
   split.addEventListener("keydown", (e) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
+    e.preventDefault(); e.stopPropagation();
     setListWidth(list.getBoundingClientRect().width + (e.key === "ArrowRight" ? 24 : -24));
   });
   window.addEventListener("resize", () => {
@@ -1104,66 +1371,86 @@ api("/api/prefs").then((rows) => {
 // ---- menú nativo ---------------------------------------------------------------------
 // Un clic en el menú de la ventana ejecuta fetch("/menu/<accion>") dentro de esta página
 // (el mecanismo de Lux Desktop: HTTP por loopback); aquí se atiende sin llegar al servidor.
-const goto = (role) => { state.account = 0; state.role = role; renderNav(); loadList(); };
+// Sobre qué actúan las teclas y el menú: el correo abierto o, si no hay ninguno, la fila resaltada.
+const target = () => state.open ? state.current : visibleRows()[current()] || null;
+const picked = () => state.selected.size ? [...state.selected.values()] : [target()].filter(Boolean);
+async function replyTo(mode) {
+  const row = target();
+  if (!row || row.role === "drafts") return;
+  try { await composeFrom(state.current || await api(`/api/message/${row.id}`), mode); } catch { toast(t("The message could not be opened.")); }
+}
 const menu = {
   new: () => openCompose({}),
   sync,
-  reply: () => state.current && composeFrom(state.current, "reply"),
-  "reply-all": () => state.current && composeFrom(state.current, "all"),
-  forward: () => state.current && composeFrom(state.current, "forward"),
-  "go-inbox": () => goto("inbox"),
-  "go-sent": () => goto("sent"),
-  search: () => $("#search").focus(),
-  archive: () => state.current && state.current.role !== "archive" && moveMessage(state.current, "archive"),
-  delete: () => state.current && deleteMessage(state.current, document.querySelector('#reader [data-act="delete"]')),
-  unseen: () => state.current && markUnread(state.current),
-  spam: () => state.current && state.current.role !== "junk" && moveMessage(state.current, "junk"),
-  move: () => state.current && openMovePicker(state.current.account_id, [state.current.folder_id], (fid) => moveMessage(state.current, "folder", { folder_id: fid })),
+  reply: () => replyTo("reply"),
+  "reply-all": () => replyTo("all"),
+  forward: () => replyTo("forward"),
+  "go-inbox": () => goTo(0, "inbox"),
+  "go-sent": () => goTo(0, "sent"),
+  search: () => { closeNarrowReader(); $("#search").focus(); },
+  archive: () => { const rows = picked(); if (rows.length && rows.every(canArchive)) moveRows(rows, "archive"); },
+  delete: () => { const rows = picked(); if (rows.length) deleteRows(rows); },
+  unseen: () => { if (state.selected.size) bulkSeen(0); else if (target() && target().role !== "drafts") markUnread(target()); },
+  spam: () => { const rows = picked(); if (rows.length && !rows.some((m) => ["junk", "drafts", "trash"].includes(m.role))) moveRows(rows, "junk"); },
+  move: () => { const rows = picked(); if (rows.length && new Set(rows.map((m) => m.account_id)).size === 1) moveTo(rows); },
 };
+const closeNarrowReader = () => { if (NARROW.matches) closeReader(); };
 // ---- teclado ----------------------------------------------------------------------------
 // Teclas directas cuando no se está escribiendo (el menú usa Ctrl+… para no robar las de los campos de texto).
-// j/k o ↓/↑ recorren la lista; x marca la fila; / busca; c redacta; r responder, a responder a todos, f reenviar;
-// e archiva, ! spam, m mueve, u no leído, Supr elimina; ? muestra esta ayuda.
-const HELP = "j/k o ↓/↑ moverse · Intro abrir en pestaña · w o Esc cerrar pestaña · [ ] cambiar de pestaña · x marcar · / buscar · c redactar · r responder · a responder a todos · f reenviar · e archivar · ! spam · m mover · u no leído · Supr eliminar · Esc cancelar";
-function stepList(delta) {
-  const rows = state.rows;
-  if (state.tab || !rows.length) return;
-  const cur = rows.findIndex((r) => r.id === state.sel || (r.thread_id === state.selThread && r.account_id === state.selAccount));
-  const next = Math.min(rows.length - 1, Math.max(0, cur < 0 ? (delta > 0 ? 0 : rows.length - 1) : cur + delta));
-  state.anchor = next;
-  Object.assign(state, { sel: rows[next].id, selThread: rows[next].thread_id, selAccount: rows[next].account_id });
-  loadList();   // solo mueve el resaltado; Intro abre el correo en su pestaña
+const HELP = [["j / k, ↓ / ↑", "Next / previous message"], ["Enter", "Open"], ["o", "Open in tab"], ["w, Esc", "Close"], ["[ / ]", "Switch tab"], ["x", "Select"], ["/", "Search"], ["c", "Compose"],
+  ["r", "Reply"], ["a", "Reply all"], ["f", "Forward"], ["e", "Archive"], ["!", "Mark as spam"], ["m", "Move to…"], ["u", "Mark as unread"], ["Delete", "Delete"], ["z", "Undo"], ["F5", "Sync"]];
+function showHelp() {
+  $("#help-list").replaceChildren(...HELP.flatMap(([k, label]) => [el("dt", {}, k), el("dd", {}, t(label))]));
+  $("#help-dialog").showModal();
 }
+$("#help-close").onclick = () => $("#help-dialog").close();
+// Con un correo abierto abre el siguiente; si no, solo mueve el resaltado (abrirlo lo marcaría leído).
+function stepList(delta) {
+  const rows = visibleRows(), cur = current();
+  if (!rows.length || (NARROW.matches && state.open)) return;
+  const next = cur < 0 ? (delta > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, cur + delta));
+  const inList = document.activeElement === document.body || $("#list").contains(document.activeElement);
+  state.anchor = next;
+  if (next !== cur && state.open && !state.selected.size) openMessage(rows[next].id);
+  else { Object.assign(state, { sel: rows[next].id, selThread: rows[next].thread_id, selAccount: rows[next].account_id }); renderList(true); }
+  if (inList) focusRow();
+}
+const openCurrent = (pin) => { const m = visibleRows()[current()]; if (m) openMessage(m.id, pin && !NARROW.matches); };
 const KEYS = {
   j: () => stepList(1), ArrowDown: () => stepList(1), k: () => stepList(-1), ArrowUp: () => stepList(-1),
-  x: () => { const cur = state.rows.findIndex((r) => r.id === state.sel); if (cur >= 0) togglePick(state.rows[cur], cur); },
-  Enter: () => { if (!state.tab && state.rows.some((r) => r.id === state.sel)) openMessage(state.sel); },
-  w: () => state.tab && closeTab(state.tab), "[": () => stepTab(-1), "]": () => stepTab(1),
-  "/": () => $("#search").focus(), c: () => menu.new(), "?": () => toast(HELP, 12000),
+  x: () => { const i = current(); if (i >= 0) togglePick(visibleRows()[i], i); },
+  Enter: () => openCurrent(false), o: () => openCurrent(true),
+  w: () => state.open && closeTab(state.open), "[": () => stepTab(-1), "]": () => stepTab(1),
+  "/": () => menu.search(), c: () => menu.new(), "?": showHelp, z: () => undoMove(),
   r: () => menu.reply(), a: () => menu["reply-all"](), f: () => menu.forward(),
   e: () => menu.archive(), "!": () => menu.spam(), m: () => menu.move(), u: () => menu.unseen(), Delete: () => menu.delete(),
 };
-document.addEventListener("keydown", (e) => {
+const modalOpen = () => Boolean(document.querySelector("dialog[open]:not(#compose-dialog)"));   // la redacción no es modal
+function handleKey(e, from) {
   if (e.key === "F5") { e.preventDefault(); sync(); return; }
-  if (e.key === "Escape" && !ctx.hidden) { hideCtx(); return; }
-  if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
-    if ($("#app").classList.contains("drawer")) drawer(false);
-    else if (state.selected.size) clearSelection(); else if (state.tab) closeTab(state.tab);
+  if (modalOpen()) return;
+  if (e.key === "Escape") {
+    if (from.id === "search") { if (state.q || from.value) { from.value = ""; state.q = ""; loadList(); } else focusRow(); }
+    else if ($("#app").classList.contains("drawer")) drawer(false);
+    else if (state.selected.size) clearSelection(); else if (state.open) closeTab(state.open);
     return;
   }
-  if (e.key === "Enter" && e.target !== document.body) return;   // no robar Intro a un botón enfocado
-  if (e.ctrlKey || e.altKey || e.metaKey || document.querySelector("dialog[open]")) return;
-  if (/^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return;
+  if (e.ctrlKey || e.altKey || e.metaKey || $("#compose-dialog").contains(from)) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(from.tagName) || from.isContentEditable) return;
+  if (e.key === "Enter" && from !== document.body) return;                                             // no robar Intro a un botón enfocado
+  if (e.key.startsWith("Arrow") && from !== document.body && !$("#messages").contains(from)) return;   // ni las flechas a lo que se desplaza con ellas
   const act = KEYS[e.key];
   if (act) { e.preventDefault(); act(); }
-});
+}
+document.addEventListener("keydown", (e) => handleKey(e, e.target));
 const realFetch = window.fetch.bind(window);
 window.fetch = (url, opts) => {
   if (typeof url === "string" && url.startsWith("/menu/") && url !== "/menu/quit") {
-    // con un diálogo abierto (redactando...) los atajos del menú no actúan sobre el mensaje de fondo
-    if (!document.querySelector("dialog[open]")) menu[url.slice(6)]?.();
+    // con un diálogo abierto o el foco en la redacción, los atajos del menú no actúan sobre el mensaje de fondo
+    if (!modalOpen() && !$("#compose-dialog").contains(document.activeElement)) menu[url.slice(6)]?.();
     return Promise.resolve(new Response(null, { status: 204 }));
   }
+  if (url === "/menu/quit") return flushMove().then(() => realFetch(url, opts));   // lo archivado o borrado hace un momento no se queda a medias
   return realFetch(url, opts);
 };
 post("/api/setup-window").catch(() => {});   // en un navegador (sin ventana nativa) no existe: se ignora
@@ -1184,8 +1471,8 @@ $("#update-later").onclick = () => $("#update-dialog").close();
 $("#update-go").onclick = async () => {
   const go = $("#update-go"), later = $("#update-later"), log = $("#update-log"), hint = $("#update-hint");
   if (go.dataset.done) { go.disabled = true; post("/api/restart").catch(() => {}); return; }   // un doble clic abría dos ventanas
-  go.disabled = later.disabled = true; log.hidden = false; log.textContent = "Empezando…";
-  try { await post("/api/update"); } catch { log.textContent = "No se pudo empezar."; go.disabled = later.disabled = false; return; }
+  go.disabled = later.disabled = true; log.hidden = false; log.textContent = t("Starting…");
+  try { await post("/api/update"); } catch { log.textContent = t("It could not be started."); go.disabled = later.disabled = false; return; }
   const poll = setInterval(async () => {
     let l;
     try { l = await api("/api/update/log"); } catch { return; }
@@ -1193,18 +1480,23 @@ $("#update-go").onclick = async () => {
     if (l.state === "running") return;
     clearInterval(poll);
     go.disabled = later.disabled = false;
-    if (l.state === "done") { go.dataset.done = "1"; go.textContent = "Reiniciar Mail"; hint.textContent = "Actualizado. Reinicia la ventana para usar la versión nueva."; }
-    else { go.textContent = "Reintentar"; hint.textContent = "No se pudo actualizar. Abajo está el motivo."; }
+    if (l.state === "done") { go.dataset.done = "1"; go.textContent = t("Restart Mail"); hint.textContent = t("Updated. Restart the window to use the new version."); }
+    else { go.textContent = t("Retry"); hint.textContent = t("It could not be updated. The reason is below."); }
   }, 1500);
 };
 
-// ---- cajón de carpetas y cuentas; en móvil también "atrás" (el Activity de Android llama a luxBack) ---------------
-const drawer = (on) => $("#app").classList.toggle("drawer", on);
-$("#menu-btn").onclick = $("#drawer-tab").onclick = () => drawer(true);
-// Escritorio: la pestaña del borde solo aparece con el ratón en el quinto izquierdo de la ventana.
-document.addEventListener("mousemove", (e) => $("#app").classList.toggle("near-left", e.clientX < innerWidth / 5));
-document.documentElement.addEventListener("mouseleave", () => $("#app").classList.remove("near-left"));
-$("#app").addEventListener("click", (e) => { if (e.target === $("#app") || e.target.closest("#nav a, #new-mail, #sync, #add-account")) drawer(false); });
+// ---- cajón de carpetas y cuentas (pantallas estrechas); "atrás" en móvil: el Activity de Android llama a luxBack ---------------
+function drawer(on) {
+  const was = $("#app").classList.contains("drawer");
+  if (was === on || (on && !NARROW.matches)) return;
+  $("#app").classList.toggle("drawer", on);
+  $("#menu-btn").setAttribute("aria-expanded", on);
+  $("#panes").inert = on;
+  if (on) ($("#nav [aria-current]") || $("#new-mail")).focus(); else if ($("#folders").contains(document.activeElement)) $("#menu-btn").focus();
+}
+NARROW.addEventListener("change", () => { drawer(false); renderTabs(); });
+$("#menu-btn").onclick = () => drawer(true);
+$("#app").addEventListener("click", (e) => { if (e.target === $("#app")) drawer(false); });
 // Deslizar a la derecha abre el cajón; a la izquierda lo cierra. Se ignora sobre campos, pestañas (que se desplazan)
 // y diálogos, y se exige un gesto claramente horizontal (el desplazamiento vertical de la lista no lo dispara).
 let swipe = null;
@@ -1215,24 +1507,25 @@ document.addEventListener("touchstart", (e) => {
 document.addEventListener("touchend", (e) => {
   if (!swipe) return;
   const t = e.changedTouches[0], dx = t.clientX - swipe.x, dy = t.clientY - swipe.y, open = $("#app").classList.contains("drawer");
-  if (Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) * 0.5 && matchMedia("(max-width:700px)").matches) {
+  if (Math.abs(dx) > 70 && Math.abs(dy) < Math.abs(dx) * 0.5 && NARROW.matches) {
     if (dx > 0 && !open && swipe.x < innerWidth * 0.6) drawer(true);
     else if (dx < 0 && open) drawer(false);
   }
   swipe = null;
 }, { passive: true });
 window.luxBack = () => {
-  const dlg = document.querySelector("dialog[open]");
+  if (!ctx.hidden) { hideCtx(); return true; }
+  const dlg = document.querySelector("dialog[open]:not(#compose-dialog)") || document.querySelector("dialog[open]");
   if (dlg) { dlg.close(); return true; }
   if ($("#app").classList.contains("drawer")) { drawer(false); return true; }
   if (state.selected.size) { clearSelection(); return true; }
-  if (state.tab) { closeTab(state.tab); return true; }
+  if (state.open) { closeTab(state.open); return true; }
   return false;
 };
 
-renderTabs();
+applyLang(); applyDesign();
 api("/api/safe-domains").then((r) => { state.safe = new Set(r.map((x) => x.domain)); }).catch(() => {});
-refreshAll().then(sync);
+refreshAll().then(sync, () => showSyncError(t("Mail could not sync.")));
 checkUpdate();
 // En la APK sincroniza un servicio en segundo plano (SyncService), también con la app cerrada: aquí solo se repinta.
 if (/; wv\)/.test(navigator.userAgent)) {

@@ -1,0 +1,17 @@
+# i18n.lux — textos que salen del servidor (menú nativo, avisos, resultados de prueba). Los de la interfaz: public/i18n.js.
+
+# Idioma elegido en Ajustes; inglés si no se ha elegido ninguno.
+fn string ui_lang():
+    List<Json> rows = await sqlite.query("select value from prefs where key = 'lang'")
+    return len(rows) > 0 ? str(rows[0]["value"]) : "en"
+
+fn string pick(string lang, string en, string es, string it, string fr, string de):
+    if lang == "es":
+        return es
+    if lang == "it":
+        return it
+    if lang == "fr":
+        return fr
+    if lang == "de":
+        return de
+    return en
